@@ -26,6 +26,7 @@ import "@livekit/components-styles";
 import { Track, RoomEvent } from "livekit-client";
 import SessionQRCode from "@/components/SessionQRCode";
 import { getLanguageByCode } from "@/lib/languages";
+import { getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER } from "@/lib/retreat-channels";
 
 interface TranslationInfo {
   language: string;
@@ -71,6 +72,21 @@ function BroadcastControls({
   const [isMicEnabled, setIsMicEnabled] = useState(false);
   const [isTabAudioEnabled, setIsTabAudioEnabled] = useState(false);
   const [micVolume, setMicVolume] = useState(100);
+  // Retreat: pick the input (e.g. the USB interface from the hall mixer) and use it as a line feed.
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
+  const [lineInput, setLineInput] = useState(true);
+  const refreshInputDevices = useCallback(async () => {
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      setInputDevices(all.filter((d) => d.kind === "audioinput" && d.deviceId));
+    } catch {
+      // enumerateDevices can fail in restricted contexts; the default input still works.
+    }
+  }, []);
+  useEffect(() => {
+    refreshInputDevices();
+  }, [refreshInputDevices]);
   const [tabVolume, setTabVolume] = useState(100);
   const [isWakeLockActive, setIsWakeLockActive] = useState(false);
 
@@ -284,8 +300,19 @@ function BroadcastControls({
     } else {
       try {
         await ctx.resume();
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Retreat: for a mixer / line feed, turn off the browser's voice processing (echo cancellation,
+        // noise suppression, automatic gain), which otherwise pumps and clips a clean hall feed.
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            ...(selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : {}),
+            echoCancellation: !lineInput,
+            noiseSuppression: !lineInput,
+            autoGainControl: !lineInput,
+            channelCount: 1,
+          },
+        });
         micStreamRef.current = stream;
+        refreshInputDevices();
 
         const source = ctx.createMediaStreamSource(stream);
         micSourceNodeRef.current = source;
@@ -412,7 +439,9 @@ function BroadcastControls({
         <h1 className="display display-lg" style={{ marginBottom: 8 }}>
           Broadcasting
         </h1>
-        <p className="mono">{sessionId}</p>
+        <p className="mono">
+          {getChannel(sessionId) ? `${getChannel(sessionId)!.name.en} · ${getChannel(sessionId)!.name.tr}` : sessionId}
+        </p>
       </div>
 
       {/* Audio Inputs */}
@@ -505,6 +534,39 @@ function BroadcastControls({
                 {isMicEnabled ? "Disable" : "Enable"}
               </button>
             </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <label htmlFor="input-device" className="mono" style={{ fontSize: "11px" }}>
+                Input (pick the mixer / USB interface if connected)
+              </label>
+              <select
+                id="input-device"
+                className="select-field"
+                value={selectedDeviceId}
+                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                disabled={isMicEnabled}
+              >
+                <option value="">Default input</option>
+                {inputDevices.map((d, i) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Input ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "13px" }}>
+                <input
+                  type="checkbox"
+                  checked={lineInput}
+                  onChange={(e) => setLineInput(e.target.checked)}
+                  disabled={isMicEnabled}
+                />
+                Mixer / line feed (turn off the browser&apos;s voice processing)
+              </label>
+              {isMicEnabled && (
+                <span className="mono" style={{ fontSize: "11px" }}>
+                  Disable the microphone to change these.
+                </span>
+              )}
+            </div>
             {isMicEnabled && (
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 <span className="mono" style={{ width: "32px", fontSize: "11px" }}>Vol</span>
@@ -584,6 +646,9 @@ function BroadcastControls({
         }}
       >
         <span className="label">Share with attendees</span>
+        <p className="body-sm" style={{ textAlign: "center", maxWidth: 420 }}>
+          This link never changes. Put it in the retreat app (/admin → Modules → Live Translation) once.
+        </p>
         <SessionQRCode url={joinUrl} size={140} />
         <p className="mono" style={{ wordBreak: "break-all", textAlign: "center" }}>
           {joinUrl}
@@ -665,7 +730,10 @@ function BroadcastControls({
             onEndBroadcast();
             try {
               // Explicitly notify server that broadcast is ended to stop all translator bots
-              await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+              await fetch(`/api/sessions/${sessionId}`, {
+                method: "DELETE",
+                headers: { [PASSWORD_HEADER]: sessionStorage.getItem("broadcast_password") || "" },
+              });
             } catch (err) {
               console.error("Failed to explicitly delete session on broadcast end:", err);
             }
@@ -702,9 +770,10 @@ export default function BroadcastPage({
 
   const fetchToken = useCallback(async (pass: string) => {
     try {
-      const identity = `organizer-host`;
-      const url = `/api/token?room=${sessionId}&identity=${identity}&role=organizer${pass ? `&password=${encodeURIComponent(pass)}` : ""}`;
-      const res = await fetch(url);
+      const identity = ORGANIZER_IDENTITY;
+      const url = `/api/token?room=${encodeURIComponent(sessionId)}&identity=${identity}&role=organizer`;
+      // Retreat: the password travels in a header, not in the URL (URLs end up in server logs).
+      const res = await fetch(url, { headers: pass ? { [PASSWORD_HEADER]: pass } : {} });
       const data = await res.json();
       
       if (res.status === 401) {

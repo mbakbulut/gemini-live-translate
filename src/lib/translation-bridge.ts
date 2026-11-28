@@ -77,6 +77,7 @@ export class TranslationBridge {
   private readonly livekitApiKey: string;
   private readonly livekitApiSecret: string;
   public readonly systemInstruction?: string;
+  private readonly echoTargetLanguage: boolean;
 
   private geminiSetupComplete: boolean = false;
   private organizerIdentity: string;
@@ -93,6 +94,7 @@ export class TranslationBridge {
       livekitApiKey: string;
       livekitApiSecret: string;
       systemInstruction?: string;
+      echoTargetLanguage?: boolean;
     }
   ) {
     this.sessionId = sessionId;
@@ -104,6 +106,7 @@ export class TranslationBridge {
     this.livekitApiKey = config.livekitApiKey;
     this.livekitApiSecret = config.livekitApiSecret;
     this.systemInstruction = config.systemInstruction;
+    this.echoTargetLanguage = config.echoTargetLanguage ?? true;
   }
 
   async start(): Promise<void> {
@@ -252,8 +255,16 @@ export class TranslationBridge {
     );
   }
 
+  /** GEMINI_WS_URL lets tests point the bridge at a local stand-in for the Live API. */
+  private geminiUrl(): string {
+    const base =
+      process.env.GEMINI_WS_URL ||
+      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+    return `${base}${base.includes("?") ? "&" : "?"}key=${encodeURIComponent(this.geminiApiKey)}`;
+  }
+
   private async connectGemini(): Promise<void> {
-    const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${this.geminiApiKey}`;
+    const wsUrl = this.geminiUrl();
 
     return new Promise<void>((resolve, reject) => {
       this.geminiWs = new WebSocket(wsUrl);
@@ -333,7 +344,7 @@ export class TranslationBridge {
     this.isReconnecting = true;
 
     try {
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${this.geminiApiKey}`;
+      const wsUrl = this.geminiUrl();
       console.log(
         `[TranslationBridge:${this.targetLanguage}] Reconnecting Gemini WebSocket with handle: ${this.resumptionHandle || "none"}...`
       );
@@ -442,7 +453,7 @@ export class TranslationBridge {
           responseModalities: ["AUDIO"],
           translationConfig: {
             targetLanguageCode: this.targetLanguage,
-            echoTargetLanguage: true,
+            echoTargetLanguage: this.echoTargetLanguage,
           },
         },
         realtimeInputConfig: {

@@ -41,3 +41,5 @@ yarn-error.log*
 next-env.d.ts
 
 cleanup-rooms.js
+# Retreat: keep the example env file
+!.env.example

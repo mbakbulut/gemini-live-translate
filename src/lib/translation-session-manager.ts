@@ -24,6 +24,13 @@
  */
 
 import { TranslationBridge, BridgeStatus } from "./translation-bridge";
+import {
+  getChannel,
+  ORGANIZER_IDENTITY,
+  RETREAT_LANGS,
+  systemInstructionFor,
+  echoTargetLanguage,
+} from "./retreat";
 
 export interface TranslationInfo {
   language: string;
@@ -50,6 +57,11 @@ class TranslationSessionManager {
 
   // Map<sessionId, SessionInfo>
   private sessions: Map<string, SessionInfo> = new Map();
+
+  // Retreat fix: bridges still starting, keyed "sessionId:language". When many listeners ask for the
+  // same language at once (everyone waiting when the Ders starts), they all share the first bridge
+  // instead of each starting another "translator-<lang>" that would knock the previous one out.
+  private starting: Map<string, Promise<TranslationBridge>> = new Map();
 
   private constructor() {}
 
@@ -81,12 +93,43 @@ class TranslationSessionManager {
     return info;
   }
 
+  /**
+   * Retreat: every configured hall channel always "exists", so its listener link works all week
+   * (listeners see "waiting" until the organizer starts broadcasting). Unknown ids still return
+   * undefined.
+   */
   getSession(sessionId: string): SessionInfo | undefined {
-    return this.sessions.get(sessionId);
+    const existing = this.sessions.get(sessionId);
+    if (existing) return existing;
+    if (getChannel(sessionId)) {
+      return this.createSession(sessionId, ORGANIZER_IDENTITY, [...RETREAT_LANGS]);
+    }
+    return undefined;
   }
 
   // Translation management
   async getOrCreate(
+    sessionId: string,
+    targetLanguage: string,
+    organizerIdentity: string
+  ): Promise<TranslationBridge> {
+    const key = `${sessionId}:${targetLanguage}`;
+    const pending = this.starting.get(key);
+    if (pending) {
+      const bridge = await pending;
+      bridge.subscriberCount++;
+      return bridge;
+    }
+    const promise = this.createOrReuse(sessionId, targetLanguage, organizerIdentity);
+    this.starting.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      this.starting.delete(key);
+    }
+  }
+
+  private async createOrReuse(
     sessionId: string,
     targetLanguage: string,
     organizerIdentity: string
@@ -124,7 +167,9 @@ class TranslationSessionManager {
       livekitUrl: process.env.LIVEKIT_URL || "ws://localhost:7880",
       livekitApiKey: process.env.LIVEKIT_API_KEY!,
       livekitApiSecret: process.env.LIVEKIT_API_SECRET!,
-      systemInstruction: session?.systemInstruction,
+      // Retreat: the Risale instructions for the target language, unless the session set its own.
+      systemInstruction: session?.systemInstruction ?? systemInstructionFor(targetLanguage),
+      echoTargetLanguage: echoTargetLanguage(),
     };
 
     const bridge = new TranslationBridge(

@@ -15,8 +15,8 @@
  */
 
 import { NextResponse } from "next/server";
+import { passwordRequired } from "@/lib/retreat";
 
 export async function GET() {
-  const passwordRequired = !!process.env.BROADCAST_PASSWORD;
-  return NextResponse.json({ passwordRequired });
+  return NextResponse.json({ passwordRequired: passwordRequired() });
 }

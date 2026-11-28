@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AccessToken } from "livekit-server-sdk";
 import TranslationSessionManager from "@/lib/translation-session-manager";
+import { checkBroadcastPassword, getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER } from "@/lib/retreat";
 
 // GET /api/token — Generate a LiveKit access token
 export async function GET(req: NextRequest) {
@@ -37,7 +38,6 @@ export async function GET(req: NextRequest) {
   if (!isOrganizer) {
     const manager = TranslationSessionManager.getInstance();
     const session = manager.getSession(room);
-    console.log(`[TokenAPI] Checking session for room "${room}". Found session:`, session);
     if (!session) {
       return NextResponse.json(
         { error: "Broadcast session has not started yet or has ended" },
@@ -46,15 +46,21 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const expectedPassword = process.env.BROADCAST_PASSWORD;
-  if (isOrganizer && expectedPassword) {
-    const password = req.nextUrl.searchParams.get("password");
-    if (password !== expectedPassword) {
+  if (isOrganizer) {
+    // Retreat: password in a header (not the URL), constant-time compare, required in production.
+    const pw = checkBroadcastPassword(req.headers.get(PASSWORD_HEADER));
+    if (pw !== "ok") {
       return NextResponse.json(
-        { error: "Incorrect password" },
-        { status: 401 }
+        { error: pw === "wrong" ? "Incorrect password" : "Broadcasting is disabled: BROADCAST_PASSWORD is not set on the server." },
+        { status: pw === "wrong" ? 401 : 503 }
       );
     }
+    if (identity !== ORGANIZER_IDENTITY || !getChannel(room)) {
+      return NextResponse.json({ error: "Unknown channel" }, { status: 400 });
+    }
+  } else if (!/^attendee-[a-z0-9]{1,16}$/.test(identity)) {
+    // Listeners must not be able to impersonate the organizer or a translator bot.
+    return NextResponse.json({ error: "Invalid identity" }, { status: 400 });
   }
 
   const apiKey = process.env.LIVEKIT_API_KEY;

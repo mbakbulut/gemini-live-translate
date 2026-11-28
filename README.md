@@ -1,3 +1,15 @@
+# Retreat Live Translation (fork)
+
+**This fork serves the Risale-i Nur Winter Retreat (Dec 22–30, 2026):** live Turkish ↔ English translation of the lectures in each hall, opened from the retreat app's **Live Translation** tab. What changed from Google's app, and why, is in [`RETREAT.md`](RETREAT.md). The agent rules are in [`AGENTS.md`](AGENTS.md).
+
+- **Listener links (fixed):** `/session/main-hall/watch` (Main Hall / Ana Salon), `/session/grand-ii/watch`. Add `?lang=tr` or `?lang=en` for the labels.
+- **Organizers:** `/session/main-hall/broadcast`, with the password from `BROADCAST_PASSWORD`.
+- **Setup:** copy `.env.example` to `.env.local`, then run `npm ci && npm run dev`. Checks: `npx tsc --noEmit && npm test && npm run build`.
+
+The upstream README follows.
+
+---
+
 # Live Translate
 
 Real-time broadcast translation powered by the Gemini Live API and LiveKit.

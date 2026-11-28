@@ -15,62 +15,50 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { v4 as uuidv4 } from "uuid";
 import TranslationSessionManager from "@/lib/translation-session-manager";
+import {
+  CHANNELS,
+  getChannel,
+  checkBroadcastPassword,
+  ORGANIZER_IDENTITY,
+  PASSWORD_HEADER,
+  RETREAT_LANGS,
+} from "@/lib/retreat";
 
-// POST /api/sessions — Create a new broadcast session
+// POST /api/sessions — Start (or restart) a broadcast on one of the retreat's hall channels.
+// Retreat: only the configured channels and languages; instructions come from src/lib/retreat.ts.
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const organizerName = body.organizerName || "organizer";
-    const password = body.password;
-    const eventId = body.eventId;
-    
-    let allowedLanguages: string[] | undefined = undefined;
-    if (Array.isArray(body.allowedLanguages)) {
-      allowedLanguages = body.allowedLanguages.filter((l: any) => typeof l === "string");
-    }
-
-    let systemInstruction: string | undefined = undefined;
-    if (typeof body.systemInstruction === "string" && body.systemInstruction.trim().length > 0) {
-      systemInstruction = body.systemInstruction.trim();
-    }
-
-    const expectedPassword = process.env.BROADCAST_PASSWORD;
-    if (expectedPassword && password !== expectedPassword) {
+    const pw = checkBroadcastPassword(req.headers.get(PASSWORD_HEADER) ?? body.password);
+    if (pw === "not-configured") {
       return NextResponse.json(
-        { error: "Incorrect password" },
-        { status: 401 }
+        { error: "Broadcasting is disabled: BROADCAST_PASSWORD is not set on the server." },
+        { status: 503 }
       );
     }
-
-    let sessionId: string;
-    if (eventId && typeof eventId === "string" && eventId.trim().length > 0) {
-      // Sanitize: lowercase, replace spaces/special chars with hyphens, allow alphanumeric, -, _
-      sessionId = eventId
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9-_]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-
-      if (sessionId.length === 0) {
-        sessionId = uuidv4().slice(0, 8);
-      }
-    } else {
-      sessionId = uuidv4().slice(0, 8); // Short, readable ID
+    if (pw === "wrong") {
+      return NextResponse.json({ error: "Incorrect password" }, { status: 401 });
     }
 
-    const organizerIdentity = `organizer-${organizerName}`;
+    const channel = typeof body.eventId === "string" ? getChannel(body.eventId.trim()) : undefined;
+    if (!channel) {
+      return NextResponse.json(
+        { error: `Unknown channel. Use one of: ${CHANNELS.map((c) => c.id).join(", ")}` },
+        { status: 400 }
+      );
+    }
+    const sessionId = channel.id;
 
     const manager = TranslationSessionManager.getInstance();
-    
+
     // Clean up any stale translations/livekit rooms or translator bots from previous sessions under the same ID
     if (manager.getSession(sessionId)) {
-      console.log(`[SessionsAPI] Overwriting existing session ${sessionId}. Tearing down previous bridges...`);
+      console.log(`[SessionsAPI] Restarting session ${sessionId}. Tearing down previous bridges...`);
       await manager.removeAllTranslations(sessionId);
     }
 
-    manager.createSession(sessionId, organizerIdentity, allowedLanguages, systemInstruction);
+    manager.createSession(sessionId, ORGANIZER_IDENTITY, [...RETREAT_LANGS]);
 
     // Build the attendee join URL
     const protocol = req.headers.get("x-forwarded-proto") || "http";
@@ -79,7 +67,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       sessionId,
-      organizerIdentity,
+      organizerIdentity: ORGANIZER_IDENTITY,
       joinUrl,
       broadcastUrl: `${protocol}://${host}/session/${sessionId}/broadcast`,
     });

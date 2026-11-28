@@ -16,6 +16,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import TranslationSessionManager from "@/lib/translation-session-manager";
+import { isRetreatLang } from "@/lib/retreat";
 
 // POST /api/translate — Request a translation stream for a language
 export async function POST(req: NextRequest) {
@@ -25,6 +26,14 @@ export async function POST(req: NextRequest) {
     if (!sessionId || !targetLanguage) {
       return NextResponse.json(
         { error: "Missing sessionId or targetLanguage" },
+        { status: 400 }
+      );
+    }
+
+    // Retreat: only English and Turkish channels (and the original audio).
+    if (targetLanguage !== "original" && !isRetreatLang(targetLanguage)) {
+      return NextResponse.json(
+        { error: `Language "${targetLanguage}" is not available` },
         { status: 400 }
       );
     }

@@ -16,6 +16,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import TranslationSessionManager from "@/lib/translation-session-manager";
+import { checkBroadcastPassword, PASSWORD_HEADER } from "@/lib/retreat";
 
 // GET /api/sessions/:sessionId — Get session info
 export async function GET(
@@ -40,9 +41,17 @@ export async function GET(
 
 // DELETE /api/sessions/:sessionId — End a session and clean up all bridges
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ sessionId: string }> }
 ) {
+  // Retreat: only organizers may end a broadcast (upstream allowed anyone).
+  const pw = checkBroadcastPassword(req.headers.get(PASSWORD_HEADER));
+  if (pw !== "ok") {
+    return NextResponse.json(
+      { error: pw === "wrong" ? "Incorrect password" : "Broadcasting is disabled on this server" },
+      { status: pw === "wrong" ? 401 : 503 }
+    );
+  }
   const { sessionId } = await params;
   const manager = TranslationSessionManager.getInstance();
 

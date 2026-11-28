@@ -12,667 +12,549 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for the Risale-i Nur Winter Retreat: English / Türkçe only, labels follow the retreat
+ * app's language (?lang=), a captions-only mode, larger text, and automatic rejoin when the
+ * organizer's broadcast drops and comes back.
  */
 
 "use client";
 
-import { useEffect, useState, useCallback, useRef, use } from "react";
+import { useEffect, useState, useCallback, useRef, use, useSyncExternalStore } from "react";
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   useRoomContext,
-  useTracks,
 } from "@livekit/components-react";
 import "@livekit/components-styles";
 import { Track, RoomEvent } from "livekit-client";
-import LanguageSelector from "./components/LanguageSelector";
+import { getChannel, ORGANIZER_IDENTITY, type RetreatLang } from "@/lib/retreat-channels";
+import { pickUiLang, t } from "@/lib/retreat-i18n";
 
 interface TranscriptEntry {
   id: string;
   text: string;
-  language: string;
   final: boolean;
-  timestamp: number;
 }
 
-function splitIntoParagraphs(text: string, sentencesPerParagraph = 2): string[] {
-  // A sentence ends with a punctuation mark (. ? !) followed by space or end of string.
-  const sentenceRegex = /[^.!?]+[.!?]+(?:\s+|$)/g;
-  const matches = text.match(sentenceRegex);
+const FONT_MIN = 14;
+const FONT_MAX = 32;
+const FONT_DEFAULT = 20;
 
-  if (!matches) {
-    return [text];
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
-
-  const paragraphs: string[] = [];
-  for (let i = 0; i < matches.length; i += sentencesPerParagraph) {
-    const chunk = matches.slice(i, i + sentencesPerParagraph).join("").trim();
-    if (chunk) {
-      paragraphs.push(chunk);
-    }
+}
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private mode or blocked storage: the setting just isn't remembered.
   }
-
-  const matchedTextLength = matches.join("").length;
-  if (matchedTextLength < text.length) {
-    const remaining = text.slice(matchedTextLength).trim();
-    if (remaining) {
-      if (paragraphs.length > 0) {
-        paragraphs[paragraphs.length - 1] += " " + remaining;
-      } else {
-        paragraphs.push(remaining);
-      }
-    }
-  }
-
-  return paragraphs;
 }
 
-function AttendeeView({ sessionId }: { sessionId: string }) {
-  const room = useRoomContext();
-  const [currentLanguage, setCurrentLanguage] = useState("original");
-  const [translatorIdentity, setTranslatorIdentity] = useState<string | null>(
-    null
+// The URL and browser language don't change while the page is open, so "subscribing" is a no-op.
+const noSubscribe = () => () => {};
+
+function useUiLang(): RetreatLang {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => pickUiLang(new URLSearchParams(window.location.search).get("lang"), navigator.language),
+    () => "en"
   );
-  const [isReceivingAudio, setIsReceivingAudio] = useState(false);
-  const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
-  const currentLanguageRef = useRef(currentLanguage);
-  const audioTracks = useTracks([Track.Source.Microphone]);
+}
 
-  const [allowedLanguages, setAllowedLanguages] = useState<string[] | undefined>(undefined);
+/** Suggested listening language: ?listen=, then the guest's last choice, then the app language. */
+function readSuggestedLanguage(): RetreatLang {
+  const q = new URLSearchParams(window.location.search);
+  const listen = q.get("listen");
+  if (listen === "en" || listen === "tr") return listen;
+  const saved = readStorage("watch_language");
+  if (saved === "en" || saved === "tr") return saved;
+  return pickUiLang(q.get("lang"), navigator.language);
+}
 
-  useEffect(() => {
-    async function fetchSessionDetails() {
-      try {
-        const res = await fetch(`/api/sessions/${sessionId}`);
-        if (res.ok) {
-          const data = await res.json();
-          setAllowedLanguages(data.allowedLanguages);
-        }
-      } catch (err) {
-        console.error("Failed to fetch session details:", err);
-      }
-    }
-    fetchSessionDetails();
-  }, [sessionId]);
-
-  const [fontSize, setFontSize] = useState<number>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("watch_font_size");
-      if (saved) {
-        const parsed = parseInt(saved, 10);
-        if (!isNaN(parsed) && parsed >= 12 && parsed <= 28) {
-          return parsed;
-        }
-      }
-    }
-    return 16;
-  });
-
-  useEffect(() => {
-    localStorage.setItem("watch_font_size", fontSize.toString());
-  }, [fontSize]);
-
-  const increaseFontSize = () => {
-    setFontSize((prev) => Math.min(prev + 2, 28));
-  };
-
-  const decreaseFontSize = () => {
-    setFontSize((prev) => Math.max(prev - 2, 12));
-  };
-
-
-
-  const [isWakeLockActive, setIsWakeLockActive] = useState(false);
-
-  // Manage Screen Wake Lock to prevent the phone/device from sleeping
-  useEffect(() => {
-    if (typeof window === "undefined" || !("wakeLock" in navigator)) {
-      return;
-    }
-
-    let wakeLock: any = null;
-
-    async function requestWakeLock() {
-      try {
-        wakeLock = await (navigator as any).wakeLock.request("screen");
-        setIsWakeLockActive(true);
-        
-        wakeLock.addEventListener("release", () => {
-          setIsWakeLockActive(false);
-        });
-      } catch (err) {
-        console.error("Failed to acquire Screen Wake Lock:", err);
-      }
-    }
-
-    requestWakeLock();
-
-    const handleVisibilityChange = async () => {
-      if (document.visibilityState === "visible" && !wakeLock) {
-        await requestWakeLock();
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (wakeLock) {
-        wakeLock.release().catch((err: any) => {
-          console.error("Failed to release Screen Wake Lock:", err);
-        });
-      }
-    };
-  }, []);
-
-
-
-  // Listen for transcription data from translator bots
-  useEffect(() => {
-    if (!room) return;
-
-    const handleData = (
-      payload: Uint8Array,
-      participant: unknown,
-      kind: unknown,
-      topic: string | undefined,
-    ) => {
-      // Only handle transcription topic
-      if (topic !== "transcription") return;
-
-      try {
-        const data = JSON.parse(new TextDecoder().decode(payload));
-        if (data.type !== "transcription") return;
-
-        // Only show transcriptions for the currently selected language
-        if (data.language !== currentLanguageRef.current) return;
-
-        setTranscripts((prev) => {
-          const existing = prev.findIndex((t) => t.id === data.segmentId);
-          const entry: TranscriptEntry = {
-            id: data.segmentId,
-            text: data.text,
-            language: data.language,
-            final: data.final,
-            timestamp: data.timestamp,
-          };
-
-          if (existing >= 0) {
-            const updated = [...prev];
-            updated[existing] = {
-              ...updated[existing],
-              text: updated[existing].text + data.text,
-              final: data.final,
-            };
-            return updated;
-          }
-
-          const next = [...prev, entry];
-          return next.slice(-50);
-        });
-      } catch {
-        // Not a JSON transcription message
-      }
-    };
-
-    room.on(RoomEvent.DataReceived, handleData);
-    return () => {
-      room.off(RoomEvent.DataReceived, handleData);
-    };
-  }, [room]);
-
-  // Auto-scroll transcript
-  useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [transcripts]);
-
-  // Manage which audio tracks are subscribed based on selected language
-  // autoSubscribe: false means nothing plays by default
-  // We explicitly subscribe only to the selected language's track
-  useEffect(() => {
-    if (!room) return;
-
-    const updateSubscriptions = () => {
-      for (const [, participant] of room.remoteParticipants) {
-        const isOrganizer = participant.identity.startsWith("organizer-");
-        const isSelectedTranslator =
-          translatorIdentity && participant.identity === translatorIdentity;
-
-        for (const [, pub] of participant.trackPublications) {
-          if (pub.kind === Track.Kind.Audio) {
-            if (currentLanguage === "original") {
-              pub.setSubscribed(isOrganizer);
-            } else {
-              pub.setSubscribed(!!isSelectedTranslator);
-            }
-          }
-        }
-      }
-    };
-
-    updateSubscriptions();
-
-    const handleUpdate = () => updateSubscriptions();
-    room.on(RoomEvent.Connected, handleUpdate);
-    room.on(RoomEvent.TrackPublished, handleUpdate);
-    room.on(RoomEvent.TrackUnpublished, handleUpdate);
-    
-    // Only run update if the participant that joined is the organizer or our translator bot
-    const handleParticipantConnected = (participant: any) => {
-      const isOrganizer = participant.identity.startsWith("organizer-");
-      const isSelectedTranslator =
-        translatorIdentity && participant.identity === translatorIdentity;
-      if (isOrganizer || isSelectedTranslator) {
-        updateSubscriptions();
-      }
-    };
-
-    room.on(RoomEvent.ParticipantConnected, handleParticipantConnected);
-
-    return () => {
-      room.off(RoomEvent.Connected, handleUpdate);
-      room.off(RoomEvent.TrackPublished, handleUpdate);
-      room.off(RoomEvent.TrackUnpublished, handleUpdate);
-      room.off(RoomEvent.ParticipantConnected, handleParticipantConnected);
-    };
-  }, [room, currentLanguage, translatorIdentity]);
- 
-  // Update local participant attribute when language changes
-  useEffect(() => {
-    if (!room) return;
-    
-    const setLanguageAttr = () => {
-      if (room.localParticipant) {
-        room.localParticipant.setAttributes({ language: currentLanguage })
-          .catch((err) => console.error("Failed to set participant attributes:", err));
-      }
-    };
-
-    setLanguageAttr();
-    
-    room.on(RoomEvent.Connected, setLanguageAttr);
-    return () => {
-      room.off(RoomEvent.Connected, setLanguageAttr);
-    };
-  }, [room, currentLanguage]);
-
-  useEffect(() => {
-    const hasAudio = audioTracks.some((t) => {
-      const pub = t.publication;
-      if (currentLanguage === "original") {
-        return t.participant.identity.startsWith("organizer-") && pub.isSubscribed && !pub.isMuted;
-      } else {
-        return (
-          translatorIdentity &&
-          t.participant.identity === translatorIdentity &&
-          pub.isSubscribed &&
-          !pub.isMuted
-        );
-      }
-    });
-    setIsReceivingAudio(hasAudio);
-  }, [audioTracks, currentLanguage, translatorIdentity]);
-
-  // Unsubscribe from translation when tab closes
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      // Use sendBeacon for reliable fire-and-forget during page unload
-      if (currentLanguageRef.current && currentLanguageRef.current !== "original") {
-        const body = JSON.stringify({
-          sessionId,
-          targetLanguage: currentLanguageRef.current,
-        });
-        navigator.sendBeacon(
-          "/api/translate/unsubscribe",
-          new Blob([body], { type: "application/json" })
-        );
-      }
-    };
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      handleBeforeUnload();
-    };
-  }, [sessionId]);
-
-  const handleLanguageChange = useCallback(
-    (langCode: string, newTranslatorIdentity: string | null) => {
-      // Unsubscribe from the previous language
-      const prev = currentLanguageRef.current;
-      if (prev && prev !== "original" && prev !== langCode) {
-        fetch("/api/translate/unsubscribe", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId, targetLanguage: prev }),
-        }).catch(() => {});
-      }
-
-      setCurrentLanguage(langCode);
-      currentLanguageRef.current = langCode;
-      setTranslatorIdentity(newTranslatorIdentity);
-      // Clear transcripts when switching languages
-      setTranscripts([]);
-    },
-    [sessionId]
-  );
-
-  const [isConnected, setIsConnected] = useState(false);
-
-  useEffect(() => {
-    if (!room) return;
-
-    const checkConnected = () => {
-      const hasOrganizer = Array.from(room.remoteParticipants.values()).some((p) => {
-        if (!p.identity.startsWith("organizer-")) return false;
-        return Array.from(p.trackPublications.values()).some(
-          (pub) => pub.kind === Track.Kind.Audio && !pub.isMuted
-        );
-      });
-      setIsConnected(hasOrganizer);
-    };
-
-    checkConnected();
-
-    room.on(RoomEvent.Connected, checkConnected);
-    room.on(RoomEvent.SignalConnected, checkConnected);
-    room.on(RoomEvent.ParticipantConnected, checkConnected);
-    room.on(RoomEvent.ParticipantDisconnected, checkConnected);
-    room.on(RoomEvent.TrackPublished, checkConnected);
-    room.on(RoomEvent.TrackUnpublished, checkConnected);
-    room.on(RoomEvent.TrackSubscribed, checkConnected);
-    room.on(RoomEvent.TrackUnsubscribed, checkConnected);
-    room.on(RoomEvent.TrackMuted, checkConnected);
-    room.on(RoomEvent.TrackUnmuted, checkConnected);
-
-    const interval = setInterval(checkConnected, 1000);
-
-    return () => {
-      room.off(RoomEvent.Connected, checkConnected);
-      room.off(RoomEvent.SignalConnected, checkConnected);
-      room.off(RoomEvent.ParticipantConnected, checkConnected);
-      room.off(RoomEvent.ParticipantDisconnected, checkConnected);
-      room.off(RoomEvent.TrackPublished, checkConnected);
-      room.off(RoomEvent.TrackUnpublished, checkConnected);
-      room.off(RoomEvent.TrackSubscribed, checkConnected);
-      room.off(RoomEvent.TrackUnsubscribed, checkConnected);
-      room.off(RoomEvent.TrackMuted, checkConnected);
-      room.off(RoomEvent.TrackUnmuted, checkConnected);
-      clearInterval(interval);
-    };
-  }, [room]);
-
+function LanguageButtons({
+  ui,
+  value,
+  onPick,
+  disabled,
+}: {
+  ui: RetreatLang;
+  value: RetreatLang | null;
+  onPick: (l: RetreatLang) => void;
+  disabled?: boolean;
+}) {
+  const options: { code: RetreatLang; label: string }[] = [
+    { code: "en", label: t(ui, "english") },
+    { code: "tr", label: t(ui, "turkish") },
+  ];
   return (
-    <div className="container enter">
-      {/* Header */}
-      <div style={{ marginBottom: 40 }}>
-        <h1 className="display display-lg" style={{ marginBottom: 8 }}>
-          <em>Listening</em>
-        </h1>
-        <p className="mono">{sessionId}</p>
-      </div>
-
-      {/* Status */}
-      <div style={{ marginBottom: 32 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div className={`waveform ${isReceivingAudio ? "active" : "idle"}`}>
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="waveform-bar" />
-              ))}
-            </div>
-
-            {isConnected ? (
-              <span className="status status--active">
-                <span className="status-dot pulse" />
-                {currentLanguage === "original"
-                  ? "Original"
-                  : currentLanguage.toUpperCase()}
-              </span>
-            ) : (
-              <span className="status status--waiting">
-                <span className="status-dot pulse" />
-                Waiting for broadcast
-              </span>
-            )}
-
-            {isWakeLockActive && (
-              <span
-                className="status status--active"
-                style={{
-                  marginLeft: 12,
-                  padding: "4px 8px",
-                  background: "var(--success-soft)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "4px",
-                  fontSize: "11px",
-                }}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ marginRight: 4, verticalAlign: "middle" }}
-                >
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                </svg>
-                Screen Awake
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <hr className="rule" />
-
-      {/* Language selector */}
-      <div style={{ padding: "28px 0" }}>
-        <LanguageSelector
-          sessionId={sessionId}
-          currentLanguage={currentLanguage}
-          onLanguageChange={handleLanguageChange}
-          disabled={!isConnected}
-          allowedLanguages={allowedLanguages}
-        />
-      </div>
-
-      <hr className="rule" />
-
-      {/* Transcription output */}
-      <div style={{ padding: "28px 0" }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 16,
-          }}
-        >
-          <span className="label">Transcription</span>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button
-              onClick={decreaseFontSize}
-              disabled={fontSize <= 12}
-              style={{
-                background: "transparent",
-                border: "1px solid var(--border)",
-                color: "var(--fg-secondary)",
-                padding: "4px 10px",
-                fontSize: "12px",
-                fontFamily: "var(--font-mono)",
-                cursor: fontSize <= 12 ? "not-allowed" : "pointer",
-                opacity: fontSize <= 12 ? 0.4 : 1,
-                transition: "all 0.2s ease",
-              }}
-              title="Decrease font size"
-            >
-              A-
-            </button>
-            <button
-              onClick={increaseFontSize}
-              disabled={fontSize >= 28}
-              style={{
-                background: "transparent",
-                border: "1px solid var(--border)",
-                color: "var(--fg-secondary)",
-                padding: "4px 10px",
-                fontSize: "12px",
-                fontFamily: "var(--font-mono)",
-                cursor: fontSize >= 28 ? "not-allowed" : "pointer",
-                opacity: fontSize >= 28 ? 0.4 : 1,
-                transition: "all 0.2s ease",
-              }}
-              title="Increase font size"
-            >
-              A+
-            </button>
-          </div>
-        </div>
-
-        <div
-          style={{
-            maxHeight: 320,
-            overflowY: "auto",
-            paddingRight: 8,
-          }}
-        >
-          {transcripts.length === 0 ? (
-            <p className="body-sm italic">
-              {currentLanguage === "original"
-                ? "Select a language to see transcription"
-                : "Waiting for translated speech…"}
-            </p>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              {transcripts.map((t, i) => {
-                const paragraphs = splitIntoParagraphs(t.text, 2);
-                return (
-                  <div key={`${t.id}-${i}`} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {paragraphs.map((para, paraIdx) => (
-                      <p
-                        key={paraIdx}
-                        style={{
-                          fontFamily: "var(--font-body)",
-                          fontSize: `${fontSize}px`,
-                          lineHeight: 1.6,
-                          color: t.final ? "var(--fg)" : "var(--fg-secondary)",
-                          transition: "color 0.3s ease, font-size 0.2s ease",
-                        }}
-                      >
-                        {para}
-                      </p>
-                    ))}
-                  </div>
-                );
-              })}
-              <div ref={transcriptEndRef} />
-            </div>
-          )}
-        </div>
-      </div>
-
-      <hr className="rule" />
-
-      <p className="body-sm" style={{ paddingTop: 28 }}>
-        Translation generated by <a href="https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-live-3-5-translate/" target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline", color: "inherit" }}>Gemini 3.5 Live Translate</a> in real-time.
-      </p>
+    <div role="group" aria-label={t(ui, "chooseLanguage")} style={{ display: "flex", gap: 12 }}>
+      {options.map((o) => {
+        const selected = value === o.code;
+        return (
+          <button
+            key={o.code}
+            type="button"
+            lang={o.code}
+            aria-pressed={selected}
+            disabled={disabled}
+            onClick={() => onPick(o.code)}
+            className={selected ? "btn btn-dark" : "btn btn-outline"}
+            style={{ flex: 1, minHeight: 56, fontSize: 18 }}
+          >
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-
-export default function WatchPage({
-  params,
+function ListenerView({
+  sessionId,
+  ui,
+  initialLanguage,
 }: {
-  params: Promise<{ id: string }>;
+  sessionId: string;
+  ui: RetreatLang;
+  initialLanguage: RetreatLang;
 }) {
+  const room = useRoomContext();
+  const channel = getChannel(sessionId);
+
+  // What the guest chose, and the translation the server has actually set up for them.
+  const [wanted, setWanted] = useState<RetreatLang>(initialLanguage);
+  const [active, setActive] = useState<RetreatLang | null>(null);
+  const [translatorIdentity, setTranslatorIdentity] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const activeRef = useRef<RetreatLang | null>(null);
+
+  const [organizerLive, setOrganizerLive] = useState(false);
+  const [roomConnected, setRoomConnected] = useState(true);
+  const [isReceivingAudio, setIsReceivingAudio] = useState(false);
+  // ListenerView only renders after the guest's tap (never on the server), so storage is safe here.
+  const [captionsOnly, setCaptionsOnly] = useState(() => readStorage("watch_captions_only") === "1");
+  const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  const [fontSize, setFontSize] = useState(() => {
+    const saved = parseInt(readStorage("watch_font_size") || "", 10);
+    return saved >= FONT_MIN && saved <= FONT_MAX ? saved : FONT_DEFAULT;
+  });
+  useEffect(() => writeStorage("watch_font_size", String(fontSize)), [fontSize]);
+  useEffect(() => writeStorage("watch_captions_only", captionsOnly ? "1" : "0"), [captionsOnly]);
+
+  // Keep the phone's screen on while listening (where the browser allows it).
+  useEffect(() => {
+    if (!("wakeLock" in navigator)) return;
+    let lock: { release: () => Promise<void> } | null = null;
+    const request = async () => {
+      try {
+        lock = await (navigator as unknown as {
+          wakeLock: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> };
+        }).wakeLock.request("screen");
+      } catch {
+        // Not allowed here (e.g. inside an app frame); listening still works.
+      }
+    };
+    request();
+    const onVisible = () => document.visibilityState === "visible" && request();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      lock?.release().catch(() => {});
+    };
+  }, []);
+
+  // Is the organizer connected and sending audio?
+  useEffect(() => {
+    if (!room) return;
+    const check = () => {
+      const live = Array.from(room.remoteParticipants.values()).some(
+        (p) =>
+          p.identity === ORGANIZER_IDENTITY &&
+          Array.from(p.trackPublications.values()).some(
+            (pub) => pub.kind === Track.Kind.Audio && !pub.isMuted
+          )
+      );
+      setOrganizerLive(live);
+    };
+    const onDisconnected = () => setRoomConnected(false);
+    const onReconnected = () => setRoomConnected(true);
+    check();
+    const events = [
+      RoomEvent.Connected,
+      RoomEvent.ParticipantConnected,
+      RoomEvent.ParticipantDisconnected,
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
+      RoomEvent.TrackMuted,
+      RoomEvent.TrackUnmuted,
+    ] as const;
+    events.forEach((e) => room.on(e, check));
+    room.on(RoomEvent.Reconnecting, onDisconnected);
+    room.on(RoomEvent.Reconnected, onReconnected);
+    room.on(RoomEvent.Connected, onReconnected);
+    const interval = setInterval(check, 2000);
+    return () => {
+      events.forEach((e) => room.off(e, check));
+      room.off(RoomEvent.Reconnecting, onDisconnected);
+      room.off(RoomEvent.Reconnected, onReconnected);
+      room.off(RoomEvent.Connected, onReconnected);
+      clearInterval(interval);
+    };
+  }, [room]);
+
+  // When the organizer drops, the server stops the translation; set it up again when they return.
+  // (Adjusting state while rendering is React's recommended way to react to a changed value.)
+  const [prevOrganizerLive, setPrevOrganizerLive] = useState(organizerLive);
+  if (prevOrganizerLive !== organizerLive) {
+    setPrevOrganizerLive(organizerLive);
+    if (!organizerLive) {
+      setActive(null);
+      setTranslatorIdentity(null);
+    }
+  }
+
+  // Refs for event handlers and async code that must see the latest values.
+  const organizerLiveRef = useRef(false);
+  useEffect(() => {
+    organizerLiveRef.current = organizerLive;
+    activeRef.current = active;
+  }, [organizerLive, active]);
+
+  // Ask the server for the wanted translation whenever the broadcast is live and it isn't set up yet.
+  // One request at a time; a language switch made meanwhile is picked up when it finishes
+  // (setting `active` re-runs this effect).
+  const inFlightRef = useRef(false);
+  useEffect(() => {
+    if (!organizerLive || inFlightRef.current || requestError) return;
+    if (active === wanted) return;
+    const target = wanted;
+    inFlightRef.current = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/translate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            targetLanguage: target,
+            previousLanguage: active ?? undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Translation request failed");
+        // If the broadcast dropped meanwhile, the server has already stopped this translation.
+        if (!organizerLiveRef.current) return;
+        activeRef.current = target;
+        setActive(target);
+        setTranslatorIdentity(data.translatorIdentity);
+        setTranscripts([]);
+      } catch (err) {
+        setRequestError((err as Error).message);
+      } finally {
+        inFlightRef.current = false;
+      }
+    })();
+  }, [organizerLive, wanted, active, requestError, sessionId]);
+
+  // Retry a failed request after a pause (e.g. the server was busy starting the bridge).
+  useEffect(() => {
+    if (!requestError) return;
+    const timer = setTimeout(() => setRequestError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [requestError]);
+
+  // Tell the translator bots which language this guest follows (captions are sent per language).
+  useEffect(() => {
+    if (!room) return;
+    const setAttr = () =>
+      room.localParticipant
+        ?.setAttributes({ language: active ?? "" })
+        .catch(() => {});
+    setAttr();
+    room.on(RoomEvent.Connected, setAttr);
+    return () => {
+      room.off(RoomEvent.Connected, setAttr);
+    };
+  }, [room, active]);
+
+  // Subscribe only to the chosen translator's audio (none in captions-only mode).
+  useEffect(() => {
+    if (!room) return;
+    const update = () => {
+      let receiving = false;
+      for (const [, participant] of room.remoteParticipants) {
+        const isMine = !!translatorIdentity && participant.identity === translatorIdentity;
+        for (const [, pub] of participant.trackPublications) {
+          if (pub.kind !== Track.Kind.Audio) continue;
+          const want = isMine && !captionsOnly;
+          if (pub.isSubscribed !== want) pub.setSubscribed(want);
+          if (want && !pub.isMuted) receiving = true;
+        }
+      }
+      setIsReceivingAudio(receiving);
+    };
+    update();
+    const events = [
+      RoomEvent.Connected,
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
+      RoomEvent.ParticipantConnected,
+      RoomEvent.TrackMuted,
+      RoomEvent.TrackUnmuted,
+    ] as const;
+    events.forEach((e) => room.on(e, update));
+    return () => events.forEach((e) => room.off(e, update));
+  }, [room, translatorIdentity, captionsOnly]);
+
+  // Captions from the translator bot for the active language.
+  useEffect(() => {
+    if (!room) return;
+    const onData = (payload: Uint8Array, _p: unknown, _k: unknown, topic?: string) => {
+      if (topic !== "transcription") return;
+      try {
+        const data = JSON.parse(new TextDecoder().decode(payload));
+        if (data.type !== "transcription" || data.language !== activeRef.current) return;
+        setTranscripts((prev) => {
+          const i = prev.findIndex((x) => x.id === data.segmentId);
+          if (i >= 0) {
+            const next = [...prev];
+            next[i] = { ...next[i], text: next[i].text + data.text, final: data.final };
+            return next;
+          }
+          return [...prev, { id: data.segmentId, text: data.text, final: data.final }].slice(-60);
+        });
+      } catch {
+        // not a caption
+      }
+    };
+    room.on(RoomEvent.DataReceived, onData);
+    return () => {
+      room.off(RoomEvent.DataReceived, onData);
+    };
+  }, [room]);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [transcripts]);
+
+  // Free the server-side translation when the guest leaves.
+  useEffect(() => {
+    const leave = () => {
+      const lang = activeRef.current;
+      if (!lang) return;
+      const body = new Blob([JSON.stringify({ sessionId, targetLanguage: lang })], {
+        type: "application/json",
+      });
+      navigator.sendBeacon?.("/api/translate/unsubscribe", body);
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [sessionId]);
+
+  const pick = useCallback((l: RetreatLang) => {
+    setWanted(l);
+    writeStorage("watch_language", l);
+  }, []);
+
+  let status: { text: string; kind: "active" | "waiting" | "error" };
+  if (!roomConnected) status = { text: t(ui, "reconnecting"), kind: "error" };
+  else if (!organizerLive) status = { text: t(ui, "waiting"), kind: "waiting" };
+  else if (active !== wanted) status = { text: t(ui, "starting"), kind: "waiting" };
+  else status = { text: `${t(ui, "live")} · ${wanted === "en" ? t(ui, "english") : t(ui, "turkish")}`, kind: "active" };
+
+  return (
+    <div className="container enter" lang={ui}>
+      <div style={{ marginBottom: 28 }}>
+        <h1 className="display display-lg" style={{ marginBottom: 6 }}>
+          {t(ui, "title")}
+        </h1>
+        <p className="mono">{channel ? channel.name[ui] : sessionId}</p>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 24, minHeight: 28 }}>
+        <div className={`waveform ${isReceivingAudio ? "active" : "idle"}`} aria-hidden="true">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="waveform-bar" />
+          ))}
+        </div>
+        <span
+          className={`status status--${status.kind}`}
+          role="status"
+          aria-live="polite"
+          style={{ fontSize: 16, fontFamily: "var(--font-body)", lineHeight: 1.45, letterSpacing: 0, textTransform: "none" }}
+        >
+          <span className="status-dot pulse" />
+          {status.text}
+        </span>
+      </div>
+
+      <span className="label" style={{ display: "block", marginBottom: 10 }}>
+        {t(ui, "chooseLanguage")}
+      </span>
+      <LanguageButtons ui={ui} value={wanted} onPick={pick} />
+      <label style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 16, fontSize: 16, minHeight: 44 }}>
+        <input
+          type="checkbox"
+          checked={captionsOnly}
+          onChange={(e) => setCaptionsOnly(e.target.checked)}
+          style={{ width: 20, height: 20 }}
+        />
+        {t(ui, "captionsOnly")}
+      </label>
+      <p className="body-sm" style={{ marginTop: 4 }}>
+        {t(ui, "sameLanguageNote")}
+      </p>
+
+      <hr className="rule" style={{ margin: "24px 0" }} />
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+        <span className="label">{t(ui, "captionsTitle")}</span>
+        <div style={{ display: "flex", gap: 8 }}>
+          {([
+            ["A−", "textSmaller", -2, fontSize <= FONT_MIN],
+            ["A+", "textLarger", 2, fontSize >= FONT_MAX],
+          ] as const).map(([label, key, delta, off]) => (
+            <button
+              key={key}
+              type="button"
+              className="btn btn-outline"
+              onClick={() => setFontSize((f) => Math.min(FONT_MAX, Math.max(FONT_MIN, f + delta)))}
+              disabled={off}
+              aria-label={t(ui, key)}
+              title={t(ui, key)}
+              style={{ padding: "8px 14px", minWidth: 48, minHeight: 44, opacity: off ? 0.4 : 1 }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div
+        lang={active ?? undefined}
+        style={{ maxHeight: "45vh", overflowY: "auto", paddingRight: 8 }}
+        aria-live="off"
+      >
+        {transcripts.length === 0 ? (
+          <p className="body-sm italic">{t(ui, "noCaptionsYet")}</p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {transcripts.map((x) => (
+              <p
+                key={x.id}
+                style={{
+                  fontFamily: "var(--font-body)",
+                  fontSize: `${fontSize}px`,
+                  lineHeight: 1.55,
+                  color: x.final ? "var(--fg)" : "var(--fg-secondary)",
+                  margin: 0,
+                }}
+              >
+                {x.text}
+              </p>
+            ))}
+            <div ref={transcriptEndRef} />
+          </div>
+        )}
+      </div>
+
+      {requestError && (
+        <p className="status status--error" style={{ marginTop: 16 }}>
+          {requestError}
+        </p>
+      )}
+
+      <hr className="rule" style={{ margin: "24px 0 16px" }} />
+      <p className="body-sm">{t(ui, "disclaimer")}</p>
+    </div>
+  );
+}
+
+export default function WatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: sessionId } = use(params);
+  const ui = useUiLang();
   const [token, setToken] = useState("");
   const [livekitUrl, setLivekitUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState<RetreatLang | null>(null);
+  const suggested = useSyncExternalStore<RetreatLang | null>(noSubscribe, readSuggestedLanguage, () => null);
 
+  // Join token for this guest. `attempt` changes when the guest taps "Try again".
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    async function fetchToken() {
-      try {
-        const identity = `attendee-${Math.random().toString(36).slice(2, 8)}`;
-        const res = await fetch(
-          `/api/token?room=${sessionId}&identity=${identity}&role=attendee`
-        );
+    let cancelled = false;
+    const identity = `attendee-${Math.random().toString(36).slice(2, 10)}`;
+    fetch(`/api/token?room=${encodeURIComponent(sessionId)}&identity=${identity}&role=attendee`)
+      .then(async (res) => {
         const data = await res.json();
-        if (data.error) throw new Error(data.error);
+        if (res.status === 404) throw new Error("unknown-channel");
+        if (!res.ok || data.error) throw new Error(data.error || "Failed to join");
+        if (cancelled) return;
         setToken(data.token);
         setLivekitUrl(data.serverUrl);
-      } catch (err) {
-        setError((err as Error).message);
-      }
-    }
-    fetchToken();
-  }, [sessionId]);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, attempt]);
 
   if (error) {
-    const isInactiveSession = error.includes("not started yet") || error.includes("not found");
     return (
-      <div className="page">
+      <div className="page" lang={ui}>
         <div className="container" style={{ textAlign: "center" }}>
           <p className="display display-md" style={{ marginBottom: 16 }}>
-            {isInactiveSession ? "Broadcast Not Started" : "Something went wrong"}
+            {t(ui, "errorTitle")}
           </p>
-          <p className="body-sm" style={{ marginBottom: 32 }}>{error}</p>
+          <p className="body-sm" style={{ marginBottom: 32 }}>
+            {error === "unknown-channel" ? t(ui, "unknownChannel") : error}
+          </p>
           <button
             className="btn btn-outline"
-            onClick={() => window.location.reload()}
+            onClick={() => {
+              setError(null);
+              setAttempt((a) => a + 1);
+            }}
+            style={{ minHeight: 48 }}
           >
-            {isInactiveSession ? "Check Again" : "Retry"}
+            {t(ui, "retry")}
           </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!token || !livekitUrl) {
-    return (
-      <div className="page">
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
-          <div className="spinner" />
-          <p className="mono">Joining…</p>
         </div>
       </div>
     );
   }
 
   if (!started) {
+    // A tap is needed before phones allow sound; choosing the language is that tap.
+    const channel = getChannel(sessionId);
     return (
-      <div className="page">
-        <div className="container enter" style={{ textAlign: "center" }}>
-          <h1 className="display display-lg" style={{ marginBottom: 12 }}>
-            <em>Ready</em>
+      <div className="page" lang={ui}>
+        <div className="container enter">
+          <h1 className="display display-lg" style={{ marginBottom: 6 }}>
+            {t(ui, "title")}
           </h1>
-          <p className="body-sm" style={{ marginBottom: 40 }}>
-            Tap below to join the broadcast and enable audio.
+          <p className="mono" style={{ marginBottom: 28 }}>
+            {channel ? channel.name[ui] : sessionId}
           </p>
-          <button
-            className="btn"
-            onClick={() => setStarted(true)}
-          >
-            Start listening
-          </button>
-          <p className="mono" style={{ marginTop: 32, fontSize: 12 }}>
-            Session {sessionId}
+          <span className="label" style={{ display: "block", marginBottom: 10 }}>
+            {t(ui, "chooseLanguage")}
+          </span>
+          <LanguageButtons ui={ui} value={suggested} onPick={(l) => setStarted(l)} disabled={!token} />
+          <p className="body-sm" style={{ marginTop: 16 }}>
+            {token ? t(ui, "startHint") : t(ui, "joining")}
           </p>
         </div>
       </div>
@@ -688,15 +570,10 @@ export default function WatchPage({
         serverUrl={livekitUrl}
         connectOptions={{ autoSubscribe: false }}
         options={{ disconnectOnPageLeave: false }}
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          width: "100%",
-        }}
+        style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%" }}
       >
         <RoomAudioRenderer />
-        <AttendeeView sessionId={sessionId} />
+        <ListenerView sessionId={sessionId} ui={ui} initialLanguage={started} />
       </LiveKitRoom>
     </div>
   );
