@@ -134,7 +134,10 @@ function ListenerView({
   const [requestError, setRequestError] = useState<string | null>(null);
   const activeRef = useRef<RetreatLang | null>(null);
 
-  const [organizerLive, setOrganizerLive] = useState(false);
+  // Round 2 (A.3a): "present" = the organizer is in the room (the server keeps translations running);
+  // "sending" = their audio is unmuted. Only a departure ends a translation; a mute does not.
+  const [organizerPresent, setOrganizerPresent] = useState(false);
+  const [organizerSending, setOrganizerSending] = useState(false);
   const [roomConnected, setRoomConnected] = useState(true);
   const [isReceivingAudio, setIsReceivingAudio] = useState(false);
   // ListenerView only renders after the guest's tap (never on the server), so storage is safe here.
@@ -171,18 +174,20 @@ function ListenerView({
     };
   }, []);
 
-  // Is the organizer connected and sending audio?
+  // Is the organizer in the room, and are they sending audio?
   useEffect(() => {
     if (!room) return;
     const check = () => {
-      const live = Array.from(room.remoteParticipants.values()).some(
-        (p) =>
-          p.identity === ORGANIZER_IDENTITY &&
-          Array.from(p.trackPublications.values()).some(
+      const organizer = Array.from(room.remoteParticipants.values()).find(
+        (p) => p.identity === ORGANIZER_IDENTITY
+      );
+      setOrganizerPresent(!!organizer);
+      setOrganizerSending(
+        !!organizer &&
+          Array.from(organizer.trackPublications.values()).some(
             (pub) => pub.kind === Track.Kind.Audio && !pub.isMuted
           )
       );
-      setOrganizerLive(live);
     };
     const onDisconnected = () => setRoomConnected(false);
     const onReconnected = () => setRoomConnected(true);
@@ -210,31 +215,33 @@ function ListenerView({
     };
   }, [room]);
 
-  // When the organizer drops, the server stops the translation; set it up again when they return.
+  // When the organizer leaves, the server stops the translation; set it up again when they return.
   // (Adjusting state while rendering is React's recommended way to react to a changed value.)
-  const [prevOrganizerLive, setPrevOrganizerLive] = useState(organizerLive);
-  if (prevOrganizerLive !== organizerLive) {
-    setPrevOrganizerLive(organizerLive);
-    if (!organizerLive) {
+  const [prevOrganizerPresent, setPrevOrganizerPresent] = useState(organizerPresent);
+  if (prevOrganizerPresent !== organizerPresent) {
+    setPrevOrganizerPresent(organizerPresent);
+    if (!organizerPresent) {
       setActive(null);
       setTranslatorIdentity(null);
     }
   }
 
   // Refs for event handlers and async code that must see the latest values.
-  const organizerLiveRef = useRef(false);
+  const organizerPresentRef = useRef(false);
   useEffect(() => {
-    organizerLiveRef.current = organizerLive;
+    organizerPresentRef.current = organizerPresent;
     activeRef.current = active;
-  }, [organizerLive, active]);
+  }, [organizerPresent, active]);
 
   // Ask the server for the wanted translation whenever the broadcast is live and it isn't set up yet.
   // One request at a time; a language switch made meanwhile is picked up when it finishes
   // (setting `active` re-runs this effect).
   const inFlightRef = useRef(false);
   useEffect(() => {
-    if (!organizerLive || inFlightRef.current || requestError) return;
+    if (!organizerPresent || inFlightRef.current || requestError) return;
     if (active === wanted) return;
+    // Start the first translation only once audio is flowing; switching languages is fine any time.
+    if (active === null && !organizerSending) return;
     const target = wanted;
     inFlightRef.current = true;
     (async () => {
@@ -250,8 +257,8 @@ function ListenerView({
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Translation request failed");
-        // If the broadcast dropped meanwhile, the server has already stopped this translation.
-        if (!organizerLiveRef.current) return;
+        // If the organizer left meanwhile, the server has already stopped this translation.
+        if (!organizerPresentRef.current) return;
         activeRef.current = target;
         setActive(target);
         setTranslatorIdentity(data.translatorIdentity);
@@ -262,7 +269,7 @@ function ListenerView({
         inFlightRef.current = false;
       }
     })();
-  }, [organizerLive, wanted, active, requestError, sessionId]);
+  }, [organizerPresent, organizerSending, wanted, active, requestError, sessionId]);
 
   // Retry a failed request after a pause (e.g. the server was busy starting the bridge).
   useEffect(() => {
@@ -350,14 +357,25 @@ function ListenerView({
     const leave = () => {
       const lang = activeRef.current;
       if (!lang) return;
+      // Round 2 (A.3c): forget it at once, so pagehide + unmount never count one guest twice.
+      activeRef.current = null;
       const body = new Blob([JSON.stringify({ sessionId, targetLanguage: lang })], {
         type: "application/json",
       });
       navigator.sendBeacon?.("/api/translate/unsubscribe", body);
     };
+    // Coming back from the browser's back/forward cache: we already left, so join again.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) {
+        setActive(null);
+        setTranslatorIdentity(null);
+      }
+    };
     window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", onPageShow);
       leave();
     };
   }, [sessionId]);
@@ -369,7 +387,7 @@ function ListenerView({
 
   let status: { text: string; kind: "active" | "waiting" | "error" };
   if (!roomConnected) status = { text: t(ui, "reconnecting"), kind: "error" };
-  else if (!organizerLive) status = { text: t(ui, "waiting"), kind: "waiting" };
+  else if (!organizerPresent || !organizerSending) status = { text: t(ui, "waiting"), kind: "waiting" };
   else if (active !== wanted) status = { text: t(ui, "starting"), kind: "waiting" };
   else status = { text: `${t(ui, "live")} · ${wanted === "en" ? t(ui, "english") : t(ui, "turkish")}`, kind: "active" };
 

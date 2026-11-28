@@ -15,6 +15,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
 import { AccessToken } from "livekit-server-sdk";
 import TranslationSessionManager from "@/lib/translation-session-manager";
 import { checkBroadcastPassword, getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER } from "@/lib/retreat";
@@ -22,8 +23,13 @@ import { checkBroadcastPassword, getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER
 // GET /api/token — Generate a LiveKit access token
 export async function GET(req: NextRequest) {
   const room = req.nextUrl.searchParams.get("room");
-  const identity = req.nextUrl.searchParams.get("identity");
   const role = req.nextUrl.searchParams.get("role") || "attendee";
+  // Retreat (round 2, A.2a): listeners get a server-chosen identity, so nobody can request a token
+  // with another guest's identity and kick them out of the room.
+  const identity =
+    role === "organizer"
+      ? req.nextUrl.searchParams.get("identity")
+      : `attendee-${randomBytes(6).toString("hex")}`;
 
   if (!room || !identity) {
     return NextResponse.json(
@@ -58,9 +64,6 @@ export async function GET(req: NextRequest) {
     if (identity !== ORGANIZER_IDENTITY || !getChannel(room)) {
       return NextResponse.json({ error: "Unknown channel" }, { status: 400 });
     }
-  } else if (!/^attendee-[a-z0-9]{1,16}$/.test(identity)) {
-    // Listeners must not be able to impersonate the organizer or a translator bot.
-    return NextResponse.json({ error: "Invalid identity" }, { status: 400 });
   }
 
   const apiKey = process.env.LIVEKIT_API_KEY;

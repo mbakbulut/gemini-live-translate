@@ -60,13 +60,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Unsubscribe from the previous language if switching
-    if (previousLanguage && previousLanguage !== "original") {
-      await manager.unsubscribe(sessionId, previousLanguage);
-    }
+    // Retreat (round 2, A.3b): leave the previous language only once the new one is set up, so a
+    // failed switch keeps the guest on the translation they had.
+    const leavePrevious = async () => {
+      if (previousLanguage && previousLanguage !== "original" && previousLanguage !== targetLanguage) {
+        await manager.unsubscribe(sessionId, previousLanguage);
+      }
+    };
 
     // Skip translation for the original language (no bridge needed)
     if (targetLanguage === "original") {
+      await leavePrevious();
       return NextResponse.json({
         translatorIdentity: null,
         status: "original",
@@ -80,6 +84,7 @@ export async function POST(req: NextRequest) {
       targetLanguage,
       session.organizerIdentity
     );
+    await leavePrevious();
 
     return NextResponse.json({
       translatorIdentity: bridge.identity,

@@ -23,14 +23,14 @@
  *   const bridge = await manager.getOrCreate(sessionId, targetLanguage, organizerIdentity);
  */
 
-import { TranslationBridge, BridgeStatus } from "./translation-bridge";
+import { TranslationBridge, type BridgeStatus } from "./translation-bridge.ts";
 import {
   getChannel,
   ORGANIZER_IDENTITY,
   RETREAT_LANGS,
   systemInstructionFor,
   echoTargetLanguage,
-} from "./retreat";
+} from "./retreat.ts";
 
 export interface TranslationInfo {
   language: string;
@@ -61,7 +61,10 @@ class TranslationSessionManager {
   // Retreat fix: bridges still starting, keyed "sessionId:language". When many listeners ask for the
   // same language at once (everyone waiting when the Ders starts), they all share the first bridge
   // instead of each starting another "translator-<lang>" that would knock the previous one out.
-  private starting: Map<string, Promise<TranslationBridge>> = new Map();
+  // Each entry also counts listeners who joined (+1) or left (-1) while the bridge was starting;
+  // the bridge gets that count once it is up, and is stopped at once if nobody is left (round 2).
+  private starting: Map<string, { promise: Promise<TranslationBridge>; subscribers: number }> =
+    new Map();
 
   private constructor() {}
 
@@ -116,17 +119,47 @@ class TranslationSessionManager {
     const key = `${sessionId}:${targetLanguage}`;
     const pending = this.starting.get(key);
     if (pending) {
-      const bridge = await pending;
-      bridge.subscriberCount++;
+      pending.subscribers++;
+      const bridge = await pending.promise;
+      // The bridge may have stopped in the meantime (organizer left, start failed, everyone left).
+      if (bridge.status !== "active") {
+        throw new Error("Translation stopped while starting; please try again");
+      }
       return bridge;
     }
-    const promise = this.createOrReuse(sessionId, targetLanguage, organizerIdentity);
-    this.starting.set(key, promise);
+
+    // An already running bridge: just count one more listener.
+    const running = this.translations.get(sessionId)?.get(targetLanguage);
+    if (running && running.status === "active") {
+      running.subscriberCount++;
+      return running;
+    }
+
+    const entry = {
+      subscribers: 1,
+      promise: this.createOrReuse(sessionId, targetLanguage, organizerIdentity),
+    };
+    this.starting.set(key, entry);
+    let bridge: TranslationBridge;
     try {
-      return await promise;
+      bridge = await entry.promise;
     } finally {
       this.starting.delete(key);
     }
+
+    // Reconcile listeners who arrived or left during start-up.
+    bridge.subscriberCount = entry.subscribers;
+    if (entry.subscribers <= 0) {
+      console.log(
+        `[SessionManager] Everyone left ${targetLanguage} in ${sessionId} while it was starting; stopping it`
+      );
+      await this.removeTranslation(sessionId, targetLanguage);
+      throw new Error("Translation cancelled: no listeners left");
+    }
+    if (bridge.status !== "active") {
+      throw new Error("Translation stopped while starting; please try again");
+    }
+    return bridge;
   }
 
   private async createOrReuse(
@@ -138,13 +171,7 @@ class TranslationSessionManager {
     let languageMap = this.translations.get(sessionId);
     if (languageMap) {
       const existingBridge = languageMap.get(targetLanguage);
-      if (existingBridge && existingBridge.status === "active") {
-        console.log(
-          `[SessionManager] Reusing existing bridge for ${targetLanguage} in session ${sessionId}`
-        );
-        existingBridge.subscriberCount++;
-        return existingBridge;
-      }
+      // (Reusing an active bridge is handled in getOrCreate before we get here.)
       // If bridge exists but is in error/closed state, clean it up
       if (existingBridge && (existingBridge.status === "error" || existingBridge.status === "closed")) {
         console.log(
@@ -234,6 +261,13 @@ class TranslationSessionManager {
     sessionId: string,
     targetLanguage: string
   ): Promise<void> {
+    // A listener leaving while the bridge is still starting: count it, don't tear the bridge down
+    // under the callers still waiting for it (getOrCreate reconciles when start-up finishes).
+    const pending = this.starting.get(`${sessionId}:${targetLanguage}`);
+    if (pending) {
+      pending.subscribers = Math.max(0, pending.subscribers - 1);
+      return;
+    }
     const languageMap = this.translations.get(sessionId);
     if (!languageMap) return;
 

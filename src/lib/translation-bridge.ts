@@ -83,6 +83,8 @@ export class TranslationBridge {
   private organizerIdentity: string;
   private lastAudioFrameTime: number = 0;
   private captureChain: Promise<void> = Promise.resolve();
+  private segmentHasText: boolean = false;
+  private segmentFinalSent: boolean = false;
 
   constructor(
     sessionId: string,
@@ -114,15 +116,26 @@ export class TranslationBridge {
       `[TranslationBridge:${this.targetLanguage}] Starting bridge for session ${this.sessionId}`
     );
 
+    // Retreat fix: stop() may be called while we are still starting (the organizer left, or the
+    // manager cancelled). Check after every step so a stopped bridge never turns "active".
+    const abortIfStopped = () => {
+      if (this.stopping || this.status === "closed") {
+        throw new Error("Bridge was stopped while starting");
+      }
+    };
+
     try {
       // 1. Generate token and join LiveKit room
       await this.joinLiveKitRoom();
+      abortIfStopped();
 
       // 2. Connect to Gemini Live API
       await this.connectGemini();
+      abortIfStopped();
 
       // 3. Subscribe to organizer's audio and wire up the pipeline
       await this.subscribeToOrganizer();
+      abortIfStopped();
 
       this.status = "active";
       console.log(
@@ -133,6 +146,8 @@ export class TranslationBridge {
         `[TranslationBridge:${this.targetLanguage}] Failed to start:`,
         error
       );
+      // Retreat fix: leave no translator bot in the room and no open Gemini socket behind.
+      await this.stop().catch(() => {});
       this.status = "error";
       throw error;
     }
@@ -266,7 +281,21 @@ export class TranslationBridge {
   private async connectGemini(): Promise<void> {
     const wsUrl = this.geminiUrl();
 
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<void>((resolvePromise, rejectPromise) => {
+      // Retreat fix: settle once and always clear the setup poll/timeout (upstream leaked the interval
+      // when the socket errored or closed before setup).
+      let settled = false;
+      const finish = (err?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(checkSetup);
+        clearTimeout(setupTimeout);
+        if (err) rejectPromise(err);
+        else resolvePromise();
+      };
+      const resolve = () => finish();
+      const reject = (err: unknown) => finish(err);
+
       this.geminiWs = new WebSocket(wsUrl);
 
       this.geminiWs.on("open", () => {
@@ -315,15 +344,13 @@ export class TranslationBridge {
       // Store resolve for use when setup complete arrives
       const checkSetup = setInterval(() => {
         if (this.geminiSetupComplete) {
-          clearInterval(checkSetup);
           resolve();
         }
       }, 100);
 
       // Timeout after 15 seconds
-      setTimeout(() => {
+      const setupTimeout = setTimeout(() => {
         if (!this.geminiSetupComplete) {
-          clearInterval(checkSetup);
           reject(new Error("Gemini setup timeout"));
         }
       }, 15000);
@@ -375,11 +402,20 @@ export class TranslationBridge {
               this.isReconnecting = false;
 
               if (oldWs) {
+                // Retreat fix: after goAway the old session is still speaking the current sentence.
+                // Keep playing what it sends (audio + captions only) for a few seconds, then close it,
+                // instead of cutting the sentence off.
                 console.log(
-                  `[TranslationBridge:${this.targetLanguage}] Gracefully closing old Gemini WebSocket`
+                  `[TranslationBridge:${this.targetLanguage}] Draining old Gemini WebSocket before closing`
                 );
                 oldWs.removeAllListeners();
-                oldWs.close();
+                oldWs.on("error", () => {});
+                oldWs.on("message", (old: WebSocket.Data) => this.handleGeminiMessage(old, true));
+                setTimeout(() => {
+                  oldWs.removeAllListeners();
+                  oldWs.on("error", () => {});
+                  oldWs.close();
+                }, 8000);
               }
               return;
             }
@@ -475,7 +511,8 @@ export class TranslationBridge {
     ws.send(JSON.stringify(setupMessage));
   }
 
-  private handleGeminiMessage(data: WebSocket.Data): void {
+  /** @param draining true for an old socket being retired after goAway: only its audio/captions count. */
+  private handleGeminiMessage(data: WebSocket.Data, draining = false): void {
     try {
       const message = JSON.parse(data.toString());
 
@@ -485,6 +522,12 @@ export class TranslationBridge {
           `[TranslationBridge:${this.targetLanguage}] Gemini message (pre-setup):`,
           JSON.stringify(message).slice(0, 500)
         );
+      }
+
+      if (draining) {
+        delete message.setupComplete;
+        delete message.sessionResumptionUpdate;
+        delete message.goAway;
       }
 
       // Handle setup complete
@@ -564,11 +607,15 @@ export class TranslationBridge {
           clearTimeout(this.interimTimeout);
           this.interimTimeout = null;
         }
-        if (this.pendingInterimText) {
+        // Retreat fix: interim text is usually flushed already, so send a final marker (possibly
+        // empty) for any segment that showed text, otherwise the guest's captions stay dimmed.
+        if (this.pendingInterimText || (this.segmentHasText && !this.segmentFinalSent)) {
           this.publishTranscriptionText(this.pendingInterimText, false);
           this.pendingInterimText = "";
         }
         this.transcriptionSegmentId++;
+        this.segmentHasText = false;
+        this.segmentFinalSent = false;
       }
     } catch (error) {
       console.error(
@@ -797,6 +844,8 @@ export class TranslationBridge {
 
   private async publishTranscriptionText(text: string, interim: boolean): Promise<void> {
     if (!this.room || !this.room.localParticipant) return;
+    if (text) this.segmentHasText = true;
+    if (!interim) this.segmentFinalSent = true;
 
     try {
       // Find all remote participants who have set their 'language' attribute to this.targetLanguage

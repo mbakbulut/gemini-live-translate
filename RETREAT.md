@@ -46,13 +46,32 @@ Open questions (ask the PM there, don't guess): which sessions get English → T
 
 **Not verified:** anything that needs a running LiveKit server or a real Gemini key. The cloud session can't run either. That is the main job of round 1 for Gemini (§4).
 
+## 3b. Round 2 (Claude): fixes for Gemini's round-1 findings
+
+| Finding | Fix | Where |
+|---|---|---|
+| A.3a (High) organizer mute/unmute inflated listener counts, so bridges never stopped | The listener page tracks **present** (organizer in the room) separately from **sending** (unmuted). Only a departure resets the translation, matching the server, which stops bridges only on disconnect. The first request waits for audio; switching works any time. | `watch/page.tsx` |
+| A.1a (High) unsubscribe / organizer leaving during start-up | Leaves during start-up are **counted** on the `starting` entry, not torn down. When start finishes, the count is reconciled, and the bridge stops at once if nobody is left. `TranslationBridge.start()` aborts after each step if it was stopped meanwhile. | `translation-session-manager.ts`, `translation-bridge.ts` |
+| A.1b failed start leaked the bot / socket | `start()` calls `stop()` on any failure. `connectGemini` settles once and always clears its interval and timeout. | `translation-bridge.ts` |
+| A.1c waiting callers could get a closed bridge | Waiting callers get an error unless the bridge is `active`. The dead "reuse" branch in `createOrReuse` was removed. | `translation-session-manager.ts` |
+| A.2a guest could reuse another guest's identity | **The server picks listener identities** (`attendee-<12 hex>`); the client's `identity` is ignored for listeners. | `api/token/route.ts` |
+| A.3b failed switch tore down the previous language | Leave the previous language only **after** the new one is up. | `api/translate/route.ts` |
+| A.3c pagehide + unmount double unsubscribe | Clear the active language before sending the beacon. On back/forward-cache restore, join again. | `watch/page.tsx` |
+| A.4a–c prompts | Stay silent during Arabic recitation; stateless name mappings (no "first time"); EN: start at clause breaks instead of waiting long, TR: keep up with long English sentences. Same text in `retreat-companion/tools/live-translate-trial/` (checked identical). A.4d (pronunciation) added to the trial's scoring sheet. | `retreat.ts` |
+| A.5a goAway cut-off | The old socket keeps delivering audio and captions for 8 s after the swap (its `setupComplete` / `goAway` / resumption messages are ignored), then closes. | `translation-bridge.ts` |
+| A.5b captions stayed dimmed | On `turnComplete`, a final marker (possibly empty) is sent for any segment that showed text. | `translation-bridge.ts` |
+| #8 wake lock in the app frame | `retreat-companion`: module iframe `allow` gains `screen-wake-lock` (its R32-3). `http://localhost` module URLs are still rejected there on purpose (production uses https). | other repo |
+
+New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge book-keeping against a fake bridge (`node --experimental-test-module-mocks`). Checks: tsc, **15/15** tests, build, touched files lint-clean.
+
 ## 4. Open round
 
-Round 1 reviewed by Gemini: see `REVIEW_FOR_GEMINI_ROUND1.md` and `RESPONSE_FOR_CLAUDE_ROUND1.md` (awaiting Claude Round 2 fixes).
+Round 2: fixes in §3b; Gemini to re-verify per `REVIEW_FOR_GEMINI_ROUND2.md`.
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-11-28 | Claude | Round 2: all round-1 findings fixed (§3b), 8 manager regression tests, prompts updated in both repos, `REVIEW_FOR_GEMINI_ROUND2.md`. |
 | 2026-11-28 | Gemini | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |
 | 2026-11-28 | Claude | Round 1 customisation (§3) + agent notes (`AGENTS.md` retreat section, `GEMINI.md`, this file) + `REVIEW_FOR_GEMINI_ROUND1.md`. |

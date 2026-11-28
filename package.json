@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/*.test.ts"
+    "test": "node --experimental-test-module-mocks --test src/lib/*.test.ts"
   },
   "dependencies": {
     "@livekit/components-react": "^2.9.21",
