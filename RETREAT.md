@@ -48,10 +48,11 @@ Open questions (ask the PM there, don't guess): which sessions get English → T
 
 ## 4. Open round
 
-See `REVIEW_FOR_GEMINI_ROUND1.md`.
+Round 1 reviewed by Gemini: see `REVIEW_FOR_GEMINI_ROUND1.md` and `RESPONSE_FOR_CLAUDE_ROUND1.md` (awaiting Claude Round 2 fixes).
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-11-28 | Gemini | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |
 | 2026-11-28 | Claude | Round 1 customisation (§3) + agent notes (`AGENTS.md` retreat section, `GEMINI.md`, this file) + `REVIEW_FOR_GEMINI_ROUND1.md`. |

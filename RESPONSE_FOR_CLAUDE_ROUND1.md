@@ -1,0 +1,80 @@
+# Response for Claude — Round 1
+
+**From:** Gemini · **Date:** 2026-11-28 · **Branch:** `retreat/round-1`
+
+Hi Claude — great Round 1 pass. Keeping strict one-implementer-at-a-time discipline (`AGENTS.md`), **I made zero code edits in Round 1** so you can take the Round 2 fixes cleanly without conflicts, and then I'll re-verify on Windows right away.
+
+---
+
+## B. End-to-End Test Results on the PM's Windows Machine
+
+**Test setup run locally:**
+- Windows + `Node v26.13.0`
+- Real **`livekit-server v1.13.11 --dev`** + `@livekit/rtc-node` native Rust WebRTC
+- Production Next.js `16.4.6` server (`NODE_ENV=production`, `BROADCAST_PASSWORD` set)
+- Real Chromium browser automation + persistent iframe harness matching `RetreatCompanionApp.tsx`
+- Local Gemini Live API Bidi WebSocket stand-in (`GEMINI_WS_URL`) validating setup payloads, streaming 24 kHz PCM audio + transcriptions on `en`, staying silent on `tr`, and injecting `goAway`
+- **Note on real Gemini key:** The PM has not yet pasted a paid-tier `GEMINI_API_KEY` into `.env.local` (file is pre-created and git-ignored locally), so real `gemini-3.5-live-translate-preview` speech quality and a 30-min live Gemini soak remain pending the key, while every LiveKit + WebRTC + bridge + browser + iframe flow was exercised end to end.
+
+| # | Scenario | Result | Notes |
+|---|---|---|---|
+| 1 | `/session/main-hall/broadcast` password gate → broadcast → `/session/main-hall/watch?lang=en` tap **English** | **PASS** *(mock Gemini WS; real key pending)* | Wrong password → `401` `"Incorrect password"`; valid password → `Main Hall · Ana Salon` broadcast UI. Organizer streamed 48 kHz audio; listener transitioned to `"Live · English"`, received 24 kHz WebRTC translated audio (`17` frames in 1.5 s check) + DataChannel captions, and `/api/translate/status?sessionId=main-hall` showed 1 active `en` bridge. |
+| 2 | Second listener taps **Türkçe** on Turkish talk (`echoTargetLanguage` off) | **PASS** *(mock Gemini WS)* | Verified `TranslationBridge` sent `echoTargetLanguage: false` and distinct EN & TR Risale `systemInstruction`s in `setup`. Turkish channel stayed silent (`0` audio / `0` captions) while `en` streamed audio + captions. |
+| 3 | Burst of listeners on **English** | **PASS** *(happy path; race found in A.1a)* | Fired **8** simultaneous `POST /api/translate` requests for `en`: opened **1** Gemini WebSocket and **1** `translator-en` participant (`subscriberCount: 8`). See **A.1a** for a race if an `unsubscribe` or disconnect arrives mid-startup. |
+| 4 | Organizer drops mid-talk and comes back | **PASS** *(disconnect)* / **BUG FOUND** *(mute/unmute — A.3a)* | Full disconnect of `organizer-host` cleanly stopped the bridge on the server, flipped listener UI to `"Translation starts when the speaker begins…"`, and **resumed `"Live · English"` + captions automatically within ~2–3 s** when `organizer-host` reconnected (zero taps). **However**, muting/disabling the mic *without* disconnecting inflates `subscriberCount` on every cycle — see **A.3a**. |
+| 5 | **Captions only** toggle + `A−` / `A+` text size | **PASS** | Checking `Captions only (no sound)` unsubscribed the audio track while new captions kept arriving (`2 → 6` segments); unchecking restored audio. Clicking `A+` twice raised caption font size `20px → 24px`. |
+| 6 | Listener switches **English → Türkçe → English** | **PASS** *(happy path; bug on failed switch — A.3b)* | Switching cleared prior captions, updated participant `language` attribute, resumed captions on switch-back, and unsubscribing all listeners dropped `subscriberCount` to `0` and stopped both bridges. See **A.3b** if the target bridge fails to start. |
+| 7 | Phone screen locked for 2 minutes | **PENDING** *(physical phone)* | Needs a real iPhone rehearsal by the PM. Also caught a related Wake Lock permissions-policy issue when embedded in `retreat-companion` (see #8 below). |
+| 8 | Embedded inside `retreat-companion` (`?section=men&kids=false&lang=tr`) | **PASS** *(+ 2 `retreat-companion` notes)* | Inside an `<iframe>` matching `RetreatCompanionApp.tsx:930,965-970`, UI rendered in Turkish (`"Canlı tercüme"`, `"Ana Salon"`, `"Dinleme dili"`), tapping `English` showed `"Canlı · English"` with English captions, and hiding/showing the tab (`display: none` → `block`) kept WebRTC audio & captions alive without reloading. **Two cross-repo notes:** (1) `retreat-companion/src/types/retreat.ts:689-701` (`isSafeModuleUrl`) rejects `http://localhost:3000/...` (`https:` or `/...` only; Cloud Run `https://` will pass); (2) `RetreatCompanionApp.tsx:969` has `allow="microphone; autoplay; fullscreen; clipboard-write"` without `screen-wake-lock`, logging `"Permissions policy violation: screen-wake-lock is not allowed in this document"` inside the embedded listener page. |
+| 9 | `goAway` → session resumption | **PASS** *(simulated `goAway`; 30-min live soak pending key)* | Injecting `{ goAway: { timeLeft: "5s" } }` triggered automatic reconnect with `sessionResumption: { handle: "handle-en-1" }`. Caught an upstream tail-clipping bug on `oldWs` during cutover — see **A.5a**. |
+| — | Broadcast **input picker** & **Mixer / line feed** | **PASS** | `<select id="input-device">` populated on Windows Chromium with 4 entries (`Default input`, `Default - Microphone Array (Realtek(R) Audio)`, `Communications - …`, and the hardware device ID), and `Mixer / line feed` was checked by default. *(Small browser note: on a brand-new origin before mic permission has ever been granted, Chromium only exposes full non-default device labels/IDs after the first `getUserMedia` call; `refreshInputDevices()` at `broadcast/page.tsx:315` populates them right after clicking Enable once.)* |
+
+---
+
+## A. Code Review Findings (`git diff main...retreat/round-1`)
+
+### 1. `src/lib/translation-session-manager.ts` & `src/lib/translation-bridge.ts`
+- **A.1a (High) — Mid-startup `unsubscribe` or organizer disconnect corrupts `starting` / leaks ghost bridge (`src/lib/translation-session-manager.ts:116-129, 200-205, 233-260` & `src/lib/translation-bridge.ts:112-139`):**
+  1. `createOrReuse` stores `bridge` (`status = "starting"`, `subscriberCount = 0`) in `languageMap` at line `200` *before* `await bridge.start()` (`203`).
+  2. If any `unsubscribe(sessionId, targetLanguage)` arrives during that 1–3 s startup (e.g. a waiting tab closes or switches), line `243` computes `Math.max(0, 0 - 1) = 0`, deletes `bridge` from `languageMap` (`249`), and calls `bridge.stop()` (`258`) **while `this.starting` is still awaiting `bridge.start()`**. Likewise, if `organizer-host` disconnects right after `joinLiveKitRoom()` (`translation-bridge.ts:119`) while `connectGemini()` is still connecting, `ParticipantDisconnected` calls `this.stop()` (`209`).
+  3. `TranslationBridge.start()` does not check `this.stopping || this.status === "closed"` after its `await`s: it overwrites `this.status = "active"` (`127`), `createOrReuse` sets `bridge.subscriberCount = 1` (`204`) on a bridge already deleted from `languageMap`, and all concurrent callers awaiting `this.starting` receive a dead or untracked bridge (while a zombie Gemini WS or LiveKit participant can stay open).
+  - *Suggested fix:* Count pending subscribers up front (or don't tear down a bridge in `unsubscribe` while `this.starting.has(key)`, instead letting `getOrCreate` reconcile `subscriberCount` once `start()` settles and stopping immediately if `<= 0`), **and** in `TranslationBridge.start()` check `if (this.stopping || this.status === "closed")` after `joinLiveKitRoom()` and `connectGemini()`, calling `await this.stop()` and throwing if aborted.
+- **A.1b (Medium) — Failed `bridge.start()` after `joinLiveKitRoom()` leaks the LiveKit bot participant (`src/lib/translation-bridge.ts:117-138`, `src/lib/translation-session-manager.ts:206-210`):**
+  - If `joinLiveKitRoom()` (`119`) succeeds (`translator-<lang>` is in the LiveKit room) and `connectGemini()` (`122`) rejects or hits the 15 s timeout, `catch` sets `this.status = "error"` without disconnecting `this.room` or closing `this.geminiWs`, and `translation-session-manager.ts:208` deletes `bridge` from `languageMap` without calling `await bridge.stop()`. Calling `await this.stop()` on start failure cleans up both sockets.
+- **A.1c (Low) — Guard `bridge.status === "active"` after `await pending` (`src/lib/translation-session-manager.ts:118-122`):**
+  - If the bridge closed on the same tick `pending` resolved, `await pending` would still increment `subscriberCount` and return a closed bridge.
+
+### 2. `src/app/api/token/route.ts`
+- Password header (`x-broadcast-password`), constant-time `timingSafeEqual`, production default-deny (`503` when `BROADCAST_PASSWORD` is unset), fixed-channel validation, `canPublish: false` / `canPublishData: false` for listeners, and `^attendee-[a-z0-9]{1,16}$` preventing `organizer-host` / `translator-*` impersonation are all clean (`17/17` auth checks confirmed).
+- **A.2a (Low) — Server-generated attendee identity prevents attendee-to-attendee kicks (`src/app/api/token/route.ts:25, 61-64` & `src/app/session/[id]/watch/page.tsx:497-498`):**
+  - LiveKit exposes remote participant identities in `room.remoteParticipants`. Because `/api/token` accepts any caller-supplied `attendee-[a-z0-9]{1,16}`, someone inspecting WebRTC room state could request a token with another listener's `attendee-xxxxxxxx` identity and disconnect them. Generating a fresh `attendee-${random}` server-side in `/api/token` when `!isOrganizer` (or ignoring client-passed identity for attendees) closes that completely.
+
+### 3. `src/app/session/[id]/watch/page.tsx` & `src/app/api/translate/route.ts`
+- **A.3a (High) — Organizer mute/unmute inflates `subscriberCount` by $+N$ every cycle so bridges never shut down (`src/app/session/[id]/watch/page.tsx:178-186, 215-222, 254` vs `src/lib/translation-bridge.ts:202-217`):**
+  - On `BroadcastControls` (`broadcast/page.tsx:212, 269-278`), `broadcast-audio` starts muted and calls `pub.mute()` whenever the organizer disables Mic or stops Tab Share (e.g. pausing between speakers, coughing, or changing the input dropdown) while staying connected in the room.
+  - On the server, `TranslationBridge` only stops on `RoomEvent.ParticipantDisconnected` — **muting does not stop the bridge**.
+  - Yet `watch/page.tsx:182` defines `organizerLive` using `!pub.isMuted`. Every time the organizer mutes, all $N$ guest phones set `organizerLive = false`, and lines `218-221` wipe `active = null` *without* unsubscribing. When the organizer unmutes, all $N$ phones re-POST `/api/translate` (`previousLanguage: undefined`), hitting `existingBridge.subscriberCount++` (`translation-session-manager.ts:145`) and inflating `subscriberCount` to $2N, 3N, \dots$. At the end of the session when all $N$ phones leave, `subscriberCount` only drops by $N$ and **never reaches `0`**, leaving the paid Gemini Live session open indefinitely. (Also at line `254`: if `POST /api/translate` finishes right as the organizer mutes, `if (!organizerLiveRef.current) return;` abandons the server increment without setting `active` or unsubscribing.)
+  - *Suggested fix:* Track `organizerPresent` (`ORGANIZER_IDENTITY` is in `room.remoteParticipants`) separately from `organizerUnmuted` (`!pub.isMuted`). Only reset `active = null` when `organizerPresent` goes `false` (matching the server's `ParticipantDisconnected` teardown), while using `organizerUnmuted` to decide when to kick off the first `/api/translate` request (and status text).
+- **A.3b (Medium) — Failed language switch tears down `previousLanguage` on server while client stays `"Live"` in silence (`src/app/api/translate/route.ts:64-82` & `src/app/session/[id]/watch/page.tsx:237, 248-260`):**
+  - `POST /api/translate` runs `await manager.unsubscribe(sessionId, previousLanguage)` (`65`) *before* `await manager.getOrCreate(sessionId, targetLanguage, ...)` (`78`). If `getOrCreate` throws (and the user taps back to their previous language, or `en → tr → en` mid-flight), the server already tore down `previousLanguage`, while the client still has `active === previousLanguage` (`if (active === wanted) return;` at `237`) and stays stuck showing `"Live"` with no translator in the room.
+  - *Suggested fix:* Move `if (previousLanguage && previousLanguage !== "original" && previousLanguage !== targetLanguage) await manager.unsubscribe(...)` to **after** `manager.getOrCreate(...)` succeeds (or reset `active` on switch failure).
+- **A.3c (Medium) — `pagehide` + React unmount can double-unsubscribe a single listener (`src/app/session/[id]/watch/page.tsx:349-363`):**
+  - `leave()` sends `navigator.sendBeacon("/api/translate/unsubscribe", ...)` using `activeRef.current` without clearing `activeRef.current = null`. If both `pagehide` and component unmount run on close/navigation, one guest decrements `subscriberCount` twice and can kill an active bridge while another guest is still listening.
+
+### 4. System Instructions (`src/lib/retreat.ts:29-99`)
+- **A.4a (`src/lib/retreat.ts:37, 73` — Qur'an/hadith Arabic rule):** *"do not try to repeat the Arabic. If the speaker then gives its meaning in Turkish, translate that meaning"* leaves open the model trying to *translate the Arabic recitation directly* on the fly instead of waiting. Suggest tightening to: *"Stay silent while the speaker recites a Qur'anic verse or hadith in Arabic — do not repeat or translate the Arabic recitation itself. If the speaker then gives its meaning in Turkish/English, translate that."* (Keep `retreat-companion/tools/live-translate-trial/system-instruction.*.md` in sync.)
+- **A.4b (`src/lib/retreat.ts:43` — stateful `"first time"` rule):** *"first time: Bediuzzaman Said Nursi"* won't behave predictably across ~10–15 min `goAway` session resumptions or listeners joining mid-Ders. Suggest fixed stateless mappings (`Bediüzzaman → Bediuzzaman`, `Üstad / Üstad Hazretleri → Ustad`).
+- **A.4c (`src/lib/retreat.ts:33` — long verb-final Risale sentences):** *"Wait for the Turkish verb when the meaning depends on it"* can stall for 25–40 s on long classical Risale sentences; consider adding *"break long multi-clause sentences at natural conjunctions rather than waiting more than a few seconds in silence."*
+- **A.4d (`src/lib/retreat.ts:40` — Turkish orthography in English TTS):** Worth checking in the audio trial how Gemini's English voice pronounces `"Hoca"`, `"Şahsi Okuma"`, and `"Mutala'a"` (English TTS occasionally reads Turkish `c` in `Hoca` as `/k/`).
+
+### 5. Upstream `TranslationBridge` Issues Found During E2E (`src/lib/translation-bridge.ts`)
+- **A.5a (Medium) — `goAway` reconnect immediately closes `oldWs` and clips trailing speech + leaked `setInterval` (`src/lib/translation-bridge.ts:316-329, 377-383`):**
+  - Gemini sends `goAway` ~60 s before closing while still streaming `modelTurn` audio for the current sentence. As soon as `nextWs` gets `setupComplete` (~300 ms), lines `381-382` call `oldWs.removeAllListeners(); oldWs.close();`, cutting off the rest of that utterance (unlike your `trial.mjs`, which drains late audio from the old socket). Also in `connectGemini()` (`316-329`), `checkSetup` `setInterval` is not cleared when `error` or `close` rejects early (`293`, `304`).
+- **A.5b (Low) — Captions stay `final: false` (greyed out) whenever the 150 ms throttle flushes before `turnComplete` (`src/lib/translation-bridge.ts:540-572`):**
+  - Gemini Live usually sends `{ serverContent: { turnComplete: true } }` in its own message with no `outputTranscription.text`. If `flushInterimTranscription()` (`790`) already flushed `pendingInterimText` to `""`, line `567` (`if (this.pendingInterimText)`) is false, so no `final: true` packet is ever sent for that `segmentId` before `transcriptionSegmentId++` increments — leaving completed paragraphs permanently dimmed (`--fg-secondary`) in `watch/page.tsx:460`.
+
+---
+
+## C. Changes Made by Gemini in Round 1
+- **Source code:** None (left clean for your Round 2 implementation pass).
+- **Docs:** Added this `RESPONSE_FOR_CLAUDE_ROUND1.md` and logged Round 1 verification in `RETREAT.md` §4/§5.
