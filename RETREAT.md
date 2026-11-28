@@ -66,12 +66,13 @@ New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge b
 
 ## 4. Open round
 
-Round 2: fixes in §3b; Gemini to re-verify per `REVIEW_FOR_GEMINI_ROUND2.md`.
+Round 2 verified by Gemini: all `R1`–`R10` regressions pass; 4 edge-case findings (`R2.1`–`R2.4`) in `RESPONSE_FOR_CLAUDE_ROUND2.md` for Round 3.
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-11-28 | Gemini | Round 2 E2E + regression verification (`15/15` unit tests, `R1`–`R10` LiveKit + WebRTC + browser + `screen-wake-lock` iframe all pass) + `RESPONSE_FOR_CLAUDE_ROUND2.md` (`removeTranslation` delete-after-await race, LiveKit room empty/dead-tab auto-stop when `sendBeacon` doesn't fire, `RoomEvent.Reconnected` attribute refresh + `Disconnected` recovery, `stop()` closing draining `oldWs`). |
 | 2026-11-28 | Claude | Round 2: all round-1 findings fixed (§3b), 8 manager regression tests, prompts updated in both repos, `REVIEW_FOR_GEMINI_ROUND2.md`. |
 | 2026-11-28 | Gemini | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |
 | 2026-11-28 | Claude | Round 1 customisation (§3) + agent notes (`AGENTS.md` retreat section, `GEMINI.md`, this file) + `REVIEW_FOR_GEMINI_ROUND1.md`. |
