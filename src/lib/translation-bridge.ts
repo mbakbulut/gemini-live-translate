@@ -84,6 +84,14 @@ export class TranslationBridge {
   private lastAudioFrameTime: number = 0;
   private captureChain: Promise<void> = Promise.resolve();
   private segmentHasText: boolean = false;
+  // Round 3 (R2.4): old sockets still draining after goAway, closed at once by stop().
+  private drainingSockets: Set<{ ws: WebSocket; timer: NodeJS.Timeout }> = new Set();
+  // Round 3 (R2.2): stop when nobody in the room follows this language any more (closed tabs and
+  // phones that walked out of Wi-Fi never send their "leaving" beacon).
+  private listenerWatch: NodeJS.Timeout | null = null;
+  private noListenersSince: number | null = null;
+  static readonly EMPTY_ROOM_GRACE_MS = 45_000;
+  static readonly LISTENER_CHECK_MS = 15_000;
   private segmentFinalSent: boolean = false;
 
   constructor(
@@ -138,6 +146,7 @@ export class TranslationBridge {
       abortIfStopped();
 
       this.status = "active";
+      this.listenerWatch = setInterval(() => this.checkListeners(), TranslationBridge.LISTENER_CHECK_MS);
       console.log(
         `[TranslationBridge:${this.targetLanguage}] Bridge is active`
       );
@@ -166,6 +175,18 @@ export class TranslationBridge {
       this.interimTimeout = null;
     }
     this.pendingInterimText = "";
+
+    if (this.listenerWatch) {
+      clearInterval(this.listenerWatch);
+      this.listenerWatch = null;
+    }
+    for (const d of this.drainingSockets) {
+      clearTimeout(d.timer);
+      d.ws.removeAllListeners();
+      d.ws.on("error", () => {});
+      d.ws.close();
+    }
+    this.drainingSockets.clear();
 
     if (this.geminiWs) {
       this.geminiWs.close();
@@ -411,11 +432,16 @@ export class TranslationBridge {
                 oldWs.removeAllListeners();
                 oldWs.on("error", () => {});
                 oldWs.on("message", (old: WebSocket.Data) => this.handleGeminiMessage(old, true));
-                setTimeout(() => {
-                  oldWs.removeAllListeners();
-                  oldWs.on("error", () => {});
-                  oldWs.close();
-                }, 8000);
+                const drain = {
+                  ws: oldWs,
+                  timer: setTimeout(() => {
+                    this.drainingSockets.delete(drain);
+                    oldWs.removeAllListeners();
+                    oldWs.on("error", () => {});
+                    oldWs.close();
+                  }, 8000),
+                };
+                this.drainingSockets.add(drain);
               }
               return;
             }
@@ -669,6 +695,34 @@ export class TranslationBridge {
           error
         );
       }
+    }
+  }
+
+  /** Guests in the room who follow this language (their page sets the `language` attribute). */
+  private listenersInRoom(): number {
+    if (!this.room) return 0;
+    return Array.from(this.room.remoteParticipants.values()).filter(
+      (p) => p.identity.startsWith("attendee-") && p.attributes?.language === this.targetLanguage
+    ).length;
+  }
+
+  /**
+   * Round 3 (R2.2): the subscriber count only goes down when a page says goodbye. If nobody in the
+   * room has followed this language for EMPTY_ROOM_GRACE_MS, stop anyway (the paid Gemini session
+   * would otherwise run into an empty room). A guest who comes back just asks again.
+   */
+  private checkListeners(): void {
+    if (this.status !== "active") return;
+    if (this.listenersInRoom() > 0) {
+      this.noListenersSince = null;
+      return;
+    }
+    this.noListenersSince ??= Date.now();
+    if (Date.now() - this.noListenersSince >= TranslationBridge.EMPTY_ROOM_GRACE_MS) {
+      console.log(
+        `[TranslationBridge:${this.targetLanguage}] No listeners in the room for ${TranslationBridge.EMPTY_ROOM_GRACE_MS / 1000} s (count said ${this.subscriberCount}); stopping`
+      );
+      this.stop().catch(() => {});
     }
   }
 

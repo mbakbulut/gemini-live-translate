@@ -208,7 +208,8 @@ class TranslationSessionManager {
 
     bridge.onStop = () => {
       const languageMap = this.translations.get(sessionId);
-      if (languageMap) {
+      // Round 3 (R2.1): only remove the entry if it is still this bridge, not a newer one.
+      if (languageMap && languageMap.get(targetLanguage) === bridge) {
         languageMap.delete(targetLanguage);
         if (languageMap.size === 0) {
           this.translations.delete(sessionId);
@@ -302,9 +303,12 @@ class TranslationSessionManager {
 
     const bridge = languageMap.get(targetLanguage);
     if (bridge) {
+      // Round 3 (R2.1): take it out of the map *before* awaiting stop(), so a new bridge created
+      // for this language meanwhile is never deleted when the old one finishes stopping.
+      languageMap.delete(targetLanguage);
+      if (languageMap.size === 0) this.translations.delete(sessionId);
       bridge.onStop = undefined;
       await bridge.stop();
-      languageMap.delete(targetLanguage);
       console.log(
         `[SessionManager] Removed bridge for ${targetLanguage} in session ${sessionId}`
       );

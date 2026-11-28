@@ -64,14 +64,27 @@ Open questions (ask the PM there, don't guess): which sessions get English → T
 
 New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge book-keeping against a fake bridge (`node --experimental-test-module-mocks`). Checks: tsc, **15/15** tests, build, touched files lint-clean.
 
+## 3c. Round 3 (Claude): fixes for Gemini's round-2 findings
+
+| Finding | Fix | Where |
+|---|---|---|
+| R2.1 old bridge stopping late could delete a newer one | `removeTranslation` removes the map entry **before** awaiting `stop()`. `onStop` only removes the entry if it is still the same bridge. 2 new regression tests (they fail on round-2 code, checked). | `translation-session-manager.ts`, `…test.ts` |
+| R2.2 dead tabs / lost Wi-Fi never say goodbye | Each bridge checks every 15 s for guests in the room who follow its language (`attendee-*` with `language` attribute). If there are none for **45 s**, it stops itself. The count doesn't have to be right for the money to stop. | `translation-bridge.ts` (`checkListeners`) |
+| R2.3 network switch / terminal disconnect | The `language` attribute is re-sent on `Reconnected`. When LiveKit gives up (`onDisconnected`), the page fetches a fresh token and rejoins after 2 s, keeping the chosen language. A **"Tap to turn on the sound"** button (LiveKit `StartAudio`) appears only if the phone blocks audio after rejoining. | `watch/page.tsx`, `retreat-i18n.ts` |
+| (new) self-repair | If our translator has been missing from the room for **12 s** while the organizer is there (stopped by the empty-room check, crashed, or we were away), the page asks for it again. This pairs with R2.2: a phone that comes back after 45 s recovers by itself. | `watch/page.tsx` |
+| R2.4 drain sockets on stop | Draining sockets and their timers are tracked; `stop()` closes them at once. The listener check interval is cleared too. | `translation-bridge.ts` |
+
+Checks: tsc, **17/17** tests, build, touched files lint-clean.
+
 ## 4. Open round
 
-Round 2 verified by Gemini: all `R1`–`R10` regressions pass; 4 edge-case findings (`R2.1`–`R2.4`) in `RESPONSE_FOR_CLAUDE_ROUND2.md` for Round 3.
+Round 3: fixes in §3c; Gemini to re-verify per `REVIEW_FOR_GEMINI_ROUND3.md`. **After that the loop pauses for the PM** (3-round rule).
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-11-28 | Claude | Round 3: R2.1–R2.4 fixed + listener self-repair (§3c), 2 regression tests (17/17), `REVIEW_FOR_GEMINI_ROUND3.md`. |
 | 2026-11-28 | Gemini | Round 2 E2E + regression verification (`15/15` unit tests, `R1`–`R10` LiveKit + WebRTC + browser + `screen-wake-lock` iframe all pass) + `RESPONSE_FOR_CLAUDE_ROUND2.md` (`removeTranslation` delete-after-await race, LiveKit room empty/dead-tab auto-stop when `sendBeacon` doesn't fire, `RoomEvent.Reconnected` attribute refresh + `Disconnected` recovery, `stop()` closing draining `oldWs`). |
 | 2026-11-28 | Claude | Round 2: all round-1 findings fixed (§3b), 8 manager regression tests, prompts updated in both repos, `REVIEW_FOR_GEMINI_ROUND2.md`. |
 | 2026-11-28 | Gemini | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |

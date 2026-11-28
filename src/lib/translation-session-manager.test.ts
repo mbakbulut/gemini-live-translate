@@ -44,10 +44,13 @@ class FakeBridge {
       };
     });
   }
+  /** When set, stop() waits for it (like the real bridge awaiting room.disconnect()). */
+  static stopGate: Promise<void> | null = null;
   async stop() {
     this.stopCalls++;
     if (this.status === "closed") return;
     this.status = "closed";
+    if (FakeBridge.stopGate) await FakeBridge.stopGate;
     this.onStop?.();
   }
   finishStart() {
@@ -72,6 +75,7 @@ beforeEach(async () => {
   manager = TranslationSessionManager.getInstance();
   await manager.removeAllTranslations("main-hall");
   FakeBridge.all = [];
+  FakeBridge.stopGate = null;
 });
 
 test("many listeners asking at once share ONE bridge with the right count", async () => {
@@ -159,4 +163,45 @@ test("fixed hall channels always exist; unknown ids do not", () => {
   assert.ok(manager.getSession("main-hall"));
   assert.ok(manager.getSession("grand-ii"));
   assert.equal(manager.getSession("lecture"), undefined);
+});
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((r) => (open = r));
+  return { promise, open };
+}
+
+async function startedBridge(lang = "en") {
+  const p = manager.getOrCreate("main-hall", lang, "organizer-host");
+  await tick();
+  FakeBridge.all.at(-1)!.finishStart();
+  return p;
+}
+
+test("R2.1: removeTranslation finishing late does not delete a newer bridge", async () => {
+  const a = await startedBridge();
+  const g = gate();
+  FakeBridge.stopGate = g.promise;
+  const removing = manager.removeTranslation("main-hall", "en"); // A is slow to stop
+  const b = await startedBridge(); // a new listener meanwhile → bridge B
+  assert.notEqual(a, b);
+  g.open();
+  await removing;
+  const active = manager.getActiveTranslations("main-hall");
+  assert.equal(active.length, 1);
+  assert.equal(b.status, "active");
+  assert.equal(active[0].subscriberCount, 1);
+});
+
+test("R2.1: an old bridge's onStop does not remove the bridge that replaced it", async () => {
+  const a = await startedBridge();
+  const g = gate();
+  FakeBridge.stopGate = g.promise;
+  const stopping = a.stop(); // e.g. the empty-room check; onStop runs after the gate
+  FakeBridge.stopGate = null;
+  const b = await startedBridge(); // A is closed, so a new bridge is made
+  g.open();
+  await stopping;
+  assert.equal(manager.getActiveTranslations("main-hall").length, 1);
+  assert.equal(b.status, "active");
 });

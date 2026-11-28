@@ -24,6 +24,7 @@ import { useEffect, useState, useCallback, useRef, use, useSyncExternalStore } f
 import {
   LiveKitRoom,
   RoomAudioRenderer,
+  StartAudio,
   useRoomContext,
 } from "@livekit/components-react";
 import "@livekit/components-styles";
@@ -40,6 +41,8 @@ interface TranscriptEntry {
 const FONT_MIN = 14;
 const FONT_MAX = 32;
 const FONT_DEFAULT = 20;
+/** How long our translator may be missing from the room before the page asks for it again. */
+const TRANSLATOR_MISSING_MS = 12_000;
 
 function readStorage(key: string): string | null {
   try {
@@ -119,10 +122,13 @@ function ListenerView({
   sessionId,
   ui,
   initialLanguage,
+  onLanguageChange,
 }: {
   sessionId: string;
   ui: RetreatLang;
   initialLanguage: RetreatLang;
+  /** Lets the page remember the choice if it has to rejoin with a fresh connection. */
+  onLanguageChange: (l: RetreatLang) => void;
 }) {
   const room = useRoomContext();
   const channel = getChannel(sessionId);
@@ -133,6 +139,10 @@ function ListenerView({
   const [translatorIdentity, setTranslatorIdentity] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
   const activeRef = useRef<RetreatLang | null>(null);
+  // Refs for event handlers and async code that must see the latest values.
+  const organizerPresentRef = useRef(false);
+  const translatorIdentityRef = useRef<string | null>(null);
+  const missingSinceRef = useRef<number | null>(null);
 
   // Round 2 (A.3a): "present" = the organizer is in the room (the server keeps translations running);
   // "sending" = their audio is unmuted. Only a departure ends a translation; a mute does not.
@@ -178,9 +188,22 @@ function ListenerView({
   useEffect(() => {
     if (!room) return;
     const check = () => {
-      const organizer = Array.from(room.remoteParticipants.values()).find(
-        (p) => p.identity === ORGANIZER_IDENTITY
-      );
+      const participants = Array.from(room.remoteParticipants.values());
+      const organizer = participants.find((p) => p.identity === ORGANIZER_IDENTITY);
+      // Round 3 self-repair: if our translator has been gone from the room for a while although the
+      // organizer is here (the server stopped it, it crashed, we were away too long), ask again.
+      const tid = translatorIdentityRef.current;
+      if (organizer && activeRef.current && tid && !participants.some((p) => p.identity === tid)) {
+        missingSinceRef.current ??= Date.now();
+        if (Date.now() - missingSinceRef.current > TRANSLATOR_MISSING_MS) {
+          missingSinceRef.current = null;
+          activeRef.current = null;
+          setActive(null);
+          setTranslatorIdentity(null);
+        }
+      } else {
+        missingSinceRef.current = null;
+      }
       setOrganizerPresent(!!organizer);
       setOrganizerSending(
         !!organizer &&
@@ -226,12 +249,12 @@ function ListenerView({
     }
   }
 
-  // Refs for event handlers and async code that must see the latest values.
-  const organizerPresentRef = useRef(false);
+  // Keep the refs (declared at the top) in step with state.
   useEffect(() => {
     organizerPresentRef.current = organizerPresent;
     activeRef.current = active;
-  }, [organizerPresent, active]);
+    translatorIdentityRef.current = translatorIdentity;
+  }, [organizerPresent, active, translatorIdentity]);
 
   // Ask the server for the wanted translation whenever the broadcast is live and it isn't set up yet.
   // One request at a time; a language switch made meanwhile is picked up when it finishes
@@ -287,8 +310,11 @@ function ListenerView({
         .catch(() => {});
     setAttr();
     room.on(RoomEvent.Connected, setAttr);
+    // Round 3 (R2.3): after a Wi-Fi ↔ mobile-data switch LiveKit fires Reconnected, not Connected.
+    room.on(RoomEvent.Reconnected, setAttr);
     return () => {
       room.off(RoomEvent.Connected, setAttr);
+      room.off(RoomEvent.Reconnected, setAttr);
     };
   }, [room, active]);
 
@@ -380,10 +406,14 @@ function ListenerView({
     };
   }, [sessionId]);
 
-  const pick = useCallback((l: RetreatLang) => {
-    setWanted(l);
-    writeStorage("watch_language", l);
-  }, []);
+  const pick = useCallback(
+    (l: RetreatLang) => {
+      setWanted(l);
+      writeStorage("watch_language", l);
+      onLanguageChange(l);
+    },
+    [onLanguageChange]
+  );
 
   let status: { text: string; kind: "active" | "waiting" | "error" };
   if (!roomConnected) status = { text: t(ui, "reconnecting"), kind: "error" };
@@ -398,6 +428,11 @@ function ListenerView({
           {t(ui, "title")}
         </h1>
         <p className="mono">{channel ? channel.name[ui] : sessionId}</p>
+      </div>
+
+      {/* Shown only when the phone blocks sound (e.g. after rejoining without a new tap). */}
+      <div style={{ marginBottom: 12 }}>
+        <StartAudio label={t(ui, "tapForSound")} className="btn btn-dark" />
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 24, minHeight: 28 }}>
@@ -579,6 +614,18 @@ export default function WatchPage({ params }: { params: Promise<{ id: string }> 
     );
   }
 
+  if (!token || !livekitUrl) {
+    // Rejoining after the connection was lost for good (see onDisconnected below).
+    return (
+      <div className="page" lang={ui}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+          <div className="spinner" />
+          <p className="body-sm">{t(ui, "reconnecting")}</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page page-top">
       <LiveKitRoom
@@ -589,9 +636,21 @@ export default function WatchPage({ params }: { params: Promise<{ id: string }> 
         connectOptions={{ autoSubscribe: false }}
         options={{ disconnectOnPageLeave: false }}
         style={{ display: "flex", flexDirection: "column", alignItems: "center", width: "100%" }}
+        onDisconnected={() => {
+          // Round 3 (R2.3): LiveKit gave up reconnecting (long sleep, lost signal, expired token).
+          // Fetch a fresh token and join again instead of staying on "Reconnecting…" forever.
+          setToken("");
+          setLivekitUrl("");
+          setTimeout(() => setAttempt((a) => a + 1), 2000);
+        }}
       >
         <RoomAudioRenderer />
-        <ListenerView sessionId={sessionId} ui={ui} initialLanguage={started} />
+        <ListenerView
+          sessionId={sessionId}
+          ui={ui}
+          initialLanguage={started}
+          onLanguageChange={setStarted}
+        />
       </LiveKitRoom>
     </div>
   );
