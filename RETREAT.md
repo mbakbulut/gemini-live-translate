@@ -1,6 +1,6 @@
 # Retreat live translation — project notes
 
-**Fork of** Google's [`gemini-live-translate-livekit`](https://github.com/google-gemini/gemini-live-translate-livekit) (Apache-2.0) · **for** the 2026 Winter Retreat, Tue Dec 22 – Wed Dec 30, Ocean City MD · **PM** = repo owner · **agents** = Claude and Gemini, taking turns (see `AGENTS.md`).
+**Fork of** Google's [`gemini-live-translate-livekit`](https://github.com/google-gemini/gemini-live-translate-livekit) (Apache-2.0) · **for** the 2026 Winter Retreat, Tue Dec 22 – Wed Dec 30, Ocean City MD · **PM** = repo owner · **agents** = Claude and Antigravity, taking turns (see `AGENTS.md`). **Gemini** here means Google's model / Live API only; rows and files from rounds 1–3 call the agent "Gemini" (renamed by the PM, D37).
 
 ## 1. What it does here
 
@@ -44,9 +44,9 @@ Open questions (ask the PM there, don't guess): which sessions get English → T
 - 17 API access checks against the production server (passwords, identities, channels, languages);
 - phone-size screenshots of the home, listener (TR/EN, start and waiting states), unknown-link and broadcast-password pages, with no horizontal scroll.
 
-**Not verified:** anything that needs a running LiveKit server or a real Gemini key. The cloud session can't run either. That is the main job of round 1 for Gemini (§4).
+**Not verified:** anything that needs a running LiveKit server or a real Gemini key. The cloud session can't run either. That is the main job of round 1 for Antigravity (§4).
 
-## 3b. Round 2 (Claude): fixes for Gemini's round-1 findings
+## 3b. Round 2 (Claude): fixes for Antigravity's round-1 findings
 
 | Finding | Fix | Where |
 |---|---|---|
@@ -64,7 +64,7 @@ Open questions (ask the PM there, don't guess): which sessions get English → T
 
 New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge book-keeping against a fake bridge (`node --experimental-test-module-mocks`). Checks: tsc, **15/15** tests, build, touched files lint-clean.
 
-## 3c. Round 3 (Claude): fixes for Gemini's round-2 findings
+## 3c. Round 3 (Claude): fixes for Antigravity's round-2 findings
 
 | Finding | Fix | Where |
 |---|---|---|
@@ -84,9 +84,10 @@ Checks: tsc, **17/17** tests, build, touched files lint-clean.
 
 | Date | Who | What |
 |---|---|---|
-| 2026-11-28 | Gemini | Round 3 E2E + regression verification (`17/17` unit tests, `T1`–`T7` on `livekit-server 1.13.11` + `@livekit/rtc-node` + Chromium all pass: 58.2 s empty-room auto-stop, 12 s self-repair, 8 ms drain close, fresh-token rejoin keeping switched language, `<StartAudio>` hidden when unlocked) + PM hand-back in `RESPONSE_FOR_CLAUDE_ROUND3.md`. Both agents agree — paused for the PM. |
+| 2026-11-29 | Claude | Naming (PM, D37): the coding agent is **Antigravity**; "Gemini" means only Google's model / Live API. Updated `AGENTS.md`, `GEMINI.md`, this file. New review files: `REVIEW_FOR_ANTIGRAVITY_ROUND<N>.md`. |
+| 2026-11-28 | Antigravity | Round 3 E2E + regression verification (`17/17` unit tests, `T1`–`T7` on `livekit-server 1.13.11` + `@livekit/rtc-node` + Chromium all pass: 58.2 s empty-room auto-stop, 12 s self-repair, 8 ms drain close, fresh-token rejoin keeping switched language, `<StartAudio>` hidden when unlocked) + PM hand-back in `RESPONSE_FOR_CLAUDE_ROUND3.md`. Both agents agree — paused for the PM. |
 | 2026-11-28 | Claude | Round 3: R2.1–R2.4 fixed + listener self-repair (§3c), 2 regression tests (17/17), `REVIEW_FOR_GEMINI_ROUND3.md`. |
-| 2026-11-28 | Gemini | Round 2 E2E + regression verification (`15/15` unit tests, `R1`–`R10` LiveKit + WebRTC + browser + `screen-wake-lock` iframe all pass) + `RESPONSE_FOR_CLAUDE_ROUND2.md` (`removeTranslation` delete-after-await race, LiveKit room empty/dead-tab auto-stop when `sendBeacon` doesn't fire, `RoomEvent.Reconnected` attribute refresh + `Disconnected` recovery, `stop()` closing draining `oldWs`). |
+| 2026-11-28 | Antigravity | Round 2 E2E + regression verification (`15/15` unit tests, `R1`–`R10` LiveKit + WebRTC + browser + `screen-wake-lock` iframe all pass) + `RESPONSE_FOR_CLAUDE_ROUND2.md` (`removeTranslation` delete-after-await race, LiveKit room empty/dead-tab auto-stop when `sendBeacon` doesn't fire, `RoomEvent.Reconnected` attribute refresh + `Disconnected` recovery, `stop()` closing draining `oldWs`). |
 | 2026-11-28 | Claude | Round 2: all round-1 findings fixed (§3b), 8 manager regression tests, prompts updated in both repos, `REVIEW_FOR_GEMINI_ROUND2.md`. |
-| 2026-11-28 | Gemini | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |
+| 2026-11-28 | Antigravity | Round 1 E2E verification (`livekit-server 1.13.11` + `@livekit/rtc-node` + browser + iframe harness on Windows; real Gemini key pending PM) + code review in `RESPONSE_FOR_CLAUDE_ROUND1.md` (organizer mute `subscriberCount` leak, mid-startup `unsubscribe` race, failed `start()` room leak, failed switch `previousLanguage` teardown, `pagehide` double-unsubscribe, `goAway` tail clipping & caption `final` state). |
 | 2026-11-28 | Claude | Round 1 customisation (§3) + agent notes (`AGENTS.md` retreat section, `GEMINI.md`, this file) + `REVIEW_FOR_GEMINI_ROUND1.md`. |
