@@ -40,6 +40,7 @@ import {
   AudioStream,
 } from "@livekit/rtc-node";
 import WebSocket from "ws";
+import { decodePcm16 } from "./retreat.ts";
 
 export type BridgeStatus = "starting" | "active" | "error" | "closed";
 
@@ -665,12 +666,11 @@ export class TranslationBridge {
     if (!this.audioSource || this.status === "closed") return;
 
     try {
-      const pcmBuffer = Buffer.from(base64Audio, "base64");
-      const int16 = new Int16Array(
-        pcmBuffer.buffer,
-        pcmBuffer.byteOffset,
-        pcmBuffer.byteLength / 2
-      );
+      // Round 4 (Antigravity): Gemini streams 40 ms (1920-byte) PCM chunks, which Node allocates from
+      // its shared 8 KiB slab pool with byteOffset > 0. @livekit/rtc-node's AudioSource.captureFrame
+      // ignores TypedArray.byteOffset and reads from ArrayBuffer offset 0 (turning speech into static),
+      // so decode into a dedicated zero-offset Int16Array.
+      const int16 = decodePcm16(base64Audio);
 
       const frame = new AudioFrame(int16, this.sampleRate, this.channels, int16.length);
       await this.audioSource.captureFrame(frame);

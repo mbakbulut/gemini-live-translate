@@ -9,6 +9,7 @@ import {
   isRetreatLang,
   systemInstructionFor,
   ORGANIZER_IDENTITY,
+  decodePcm16,
 } from "./retreat.ts";
 import { pickUiLang, t, STRING_KEYS_MATCH } from "./retreat-i18n.ts";
 
@@ -76,4 +77,20 @@ test("listener UI text exists in both languages", () => {
   assert.equal(t("tr", "captionsOnly"), "Sadece altyazı (ses yok)");
   assert.equal(t("en", "english"), "English");
   assert.equal(t("tr", "turkish"), "Türkçe");
+});
+
+test("decodePcm16: small (<4 KiB) pooled base64 chunks always produce a zero-offset Int16Array", () => {
+  // Advance Node's shared 8 KiB Buffer slab with unaligned JSON/string allocations first:
+  const junk = Buffer.from('{"serverContent":{"modelTurn":true}}', "utf8");
+  assert.ok(junk.byteLength > 0);
+
+  // 40 ms @ 24 kHz mono = 960 samples = 1920 bytes (< 4096 slab threshold)
+  const expected = new Int16Array(960);
+  for (let i = 0; i < expected.length; i++) expected[i] = ((i * 73) % 20000) - 10000;
+  const b64 = Buffer.from(expected.buffer).toString("base64");
+
+  const decoded = decodePcm16(b64);
+  assert.equal(decoded.byteOffset, 0);
+  assert.equal(decoded.buffer.byteLength, expected.byteLength);
+  assert.deepEqual(Array.from(decoded), Array.from(expected));
 });
