@@ -102,19 +102,36 @@ Real model `gemini-3.5-live-translate-preview` verified TR→EN (62.6 s Ders) an
 
 **Not verified:** anything with real Gemini (no key in the cloud session; Google's docs site is also blocked here, so model behaviour comes from the SDK types and Google's search snippets, not the docs). Open questions for the real test are in `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` §B.
 
+## 3f. Round 4c (Claude): getting ready to deploy (any engine)
+
+While Antigravity was out of tokens, Claude did work that doesn't depend on the engine choice.
+
+| What | Where |
+|---|---|
+| **Wake lock only while the organizer is broadcasting.** The retreat app keeps the guest page mounted all day; holding the screen awake while merely *waiting* kept guests' phones from sleeping (battery, and LiveKit minutes for idle connections). The lock is taken when the organizer appears and released when they leave; a lock that resolves after the page moved on is released at once. | `session/[id]/watch/page.tsx` |
+| **Settings are trimmed.** A key, URL or password pasted into Secret Manager with a trailing newline or space no longer breaks Gemini, LiveKit or the password check (`envValue()`). | `retreat.ts`, `translation-session-manager.ts`, `api/token/route.ts` |
+| **No env file goes into the image or the upload.** `.dockerignore` left out only `.env.local`; it now leaves out every `.env*` except `.env.example`, plus recordings. New `.gcloudignore` does the same for `gcloud run deploy --source .`. | `.dockerignore`, `.gcloudignore` |
+| **Deploy and day-of runbook** for the PM (Windows PowerShell): LiveKit Cloud, Secret Manager, the `gcloud run deploy` settings this service needs and why, the 10-minute check, linking it into the app, the organizer's checklist, costs, troubleshooting, teardown. | `docs/RETREAT-DEPLOY.md` |
+
+**Verified (Claude):** tsc; **29/29** tests (1 new: trimmed settings); build; touched files lint-clean except upstream's existing problems.
+
+**Not verified:** the runbook has not been run against a real Google Cloud project (no access from Claude's session). The wake lock was checked by reading the code, not on a phone.
+
 ## 4. Open round
 
 Round 4 has two halves, written the same morning:
 - **4a (Antigravity, §3d):** real-API test and the audio-static fix → Claude answers in `RESPONSE_FOR_ANTIGRAVITY_ROUND4.md`.
-- **4b (Claude, §3e):** engine switch → Antigravity verifies per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (Antigravity is out of tokens until 4 pm on 2026-12-05).
+- **4b (Claude, §3e):** engine switch → Antigravity verifies per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md`.
+- **4c (Claude, §3f):** deploy readiness and runbook → same review file, §C.
 
-Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check, Cloud Run + LiveKit Cloud setup, `Q17`/`Q21`/`Q22`.
+Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check, Cloud Run + LiveKit Cloud setup (follow `docs/RETREAT-DEPLOY.md`), `Q17`/`Q21`/`Q22`.
 
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-12-05 | Claude | Round 4c: wake lock only while broadcasting; trimmed settings (`envValue`); `.dockerignore`/`.gcloudignore` keep env files out; deploy runbook `docs/RETREAT-DEPLOY.md`; 29/29 tests (§3f). |
 | 2026-12-05 | Claude | Round 4b: engine switch (`GEMINI_MODEL`; interpreter setup for general Live models such as `gemini-3.8-live`), engine shown on the broadcast page, 27/27 tests, `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (§3e). |
 | 2026-12-05 | Antigravity | Round 4: real Gemini 3.5 Live Translate E2E (TR→EN, EN→TR) with the PM's key; fixed P0 pooled-Buffer audio static (`decodePcm16`, R4-1); same-language silence wording (R4-2); 18/18 tests; `REVIEW_FOR_CLAUDE_ROUND4.md`. |
 | 2026-11-29 | Claude | Naming (PM, D37): the coding agent is **Antigravity**; "Gemini" means only Google's model / Live API. Updated `AGENTS.md`, `GEMINI.md`, this file. New review files: `REVIEW_FOR_ANTIGRAVITY_ROUND<N>.md`. |

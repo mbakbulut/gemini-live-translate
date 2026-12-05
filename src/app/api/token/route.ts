@@ -18,7 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { AccessToken } from "livekit-server-sdk";
 import TranslationSessionManager from "@/lib/translation-session-manager";
-import { checkBroadcastPassword, getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER } from "@/lib/retreat";
+import { checkBroadcastPassword, envValue, getChannel, ORGANIZER_IDENTITY, PASSWORD_HEADER } from "@/lib/retreat";
 
 // GET /api/token — Generate a LiveKit access token
 export async function GET(req: NextRequest) {
@@ -66,8 +66,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const apiKey = process.env.LIVEKIT_API_KEY;
-  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  const apiKey = envValue("LIVEKIT_API_KEY");
+  const apiSecret = envValue("LIVEKIT_API_SECRET");
 
   if (!apiKey || !apiSecret) {
     return NextResponse.json(
@@ -92,7 +92,7 @@ export async function GET(req: NextRequest) {
   });
 
   const token = await at.toJwt();
-  const serverUrl = process.env.LIVEKIT_URL || "ws://localhost:7880";
+  const serverUrl = envValue("LIVEKIT_URL") || "ws://localhost:7880";
 
   return NextResponse.json({ token, serverUrl });
 }

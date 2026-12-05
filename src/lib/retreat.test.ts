@@ -94,3 +94,13 @@ test("decodePcm16: small (<4 KiB) pooled base64 chunks always produce a zero-off
   assert.equal(decoded.buffer.byteLength, expected.byteLength);
   assert.deepEqual(Array.from(decoded), Array.from(expected));
 });
+
+test("round 4c: settings are trimmed, so a pasted secret's trailing newline does no harm", async () => {
+  const { envValue } = await import("./retreat.ts");
+  assert.equal(envValue("K", { K: "abc123\n" }), "abc123");
+  assert.equal(envValue("K", { K: "  pw \r\n" }), "pw");
+  assert.equal(envValue("K", { K: "   " }), undefined);
+  assert.equal(envValue("K", {}), undefined);
+  // The password check itself compares exactly; trimming happens where the setting is read.
+  assert.equal(checkBroadcastPassword("pw", "pw", true), "ok");
+});
