@@ -60,7 +60,7 @@ The PM asked for this round so both models can be compared **in our service** an
 | E9 | Recording trial (companion repo): `--model gemini-3.5-live-translate-preview,gemini-3.8-live` on the same excerpt. | Both outputs written; `typicalDelaySeconds` roughly matches what you hear. |
 | E10 | Regressions | T1–T7, B1–B9, R1–R10 still pass (with the default engine); `npm test` 29/29, tsc, build. |
 
-If Halit shares his clip and Risale profile (Q17), use his clip for E1/E2 so the scores are comparable with his table.
+**Clip for E1/E2 (PM, 2026-12-05):** https://www.youtube.com/watch?v=89EjrtAemeI, a Ders from last year that the PM calls "one of the difficult ones". Download the audio locally (`yt-dlp -x --audio-format mp3`), keep it out of the repo, and use the same 10-minute excerpt for both models (the companion trial's `--model a,b` does that in one run). If Halit also shares his clip and Risale profile (Q17), run that too so the scores can be compared with his table.
 
 ## C. Round 4c (added while you were out of tokens; `RETREAT.md` §3f)
 
