@@ -33,6 +33,8 @@ interface TranslationInfo {
   translatorIdentity: string;
   status: string;
   subscriberCount: number;
+  /** Retreat round 4: the Gemini model serving this language. */
+  engine?: string;
 }
 
 function BroadcastControls({
@@ -677,6 +679,11 @@ function BroadcastControls({
                   <span className="lang-name">
                     {lang?.name || t.language.toUpperCase()}
                   </span>
+                  {t.engine && (
+                    <span className="lang-meta" style={{ marginLeft: 8 }}>
+                      {t.engine}
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <span className="lang-meta">

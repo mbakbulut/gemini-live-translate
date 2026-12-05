@@ -40,6 +40,7 @@ import {
   AudioStream,
 } from "@livekit/rtc-node";
 import WebSocket from "ws";
+import { buildGeminiSetup, describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
 
 export type BridgeStatus = "starting" | "active" | "error" | "closed";
 
@@ -67,7 +68,8 @@ export class TranslationBridge {
 
   // Gemini Live API config
   private readonly geminiApiKey: string;
-  private readonly geminiModel: string = "gemini-3.5-live-translate-preview";
+  // Retreat round 4: the model and its kind (translate / interpret) come from GEMINI_MODEL.
+  public readonly engine: EngineConfig;
   private readonly sampleRate: number = 24000; // Gemini outputs 24kHz
   private readonly inputSampleRate: number = 48000; // LiveKit default
   private readonly channels: number = 1;
@@ -105,6 +107,7 @@ export class TranslationBridge {
       livekitApiSecret: string;
       systemInstruction?: string;
       echoTargetLanguage?: boolean;
+      engine?: EngineConfig;
     }
   ) {
     this.sessionId = sessionId;
@@ -117,11 +120,12 @@ export class TranslationBridge {
     this.livekitApiSecret = config.livekitApiSecret;
     this.systemInstruction = config.systemInstruction;
     this.echoTargetLanguage = config.echoTargetLanguage ?? true;
+    this.engine = config.engine ?? engineConfig({});
   }
 
   async start(): Promise<void> {
     console.log(
-      `[TranslationBridge:${this.targetLanguage}] Starting bridge for session ${this.sessionId}`
+      `[TranslationBridge:${this.targetLanguage}] Starting bridge for session ${this.sessionId} with ${describeEngine(this.engine)}`
     );
 
     // Retreat fix: stop() may be called while we are still starting (the organizer left, or the
@@ -500,34 +504,14 @@ export class TranslationBridge {
   }
 
   private sendGeminiSetup(ws: WebSocket = this.geminiWs!): void {
-    const setupMessage = {
-      setup: {
-        model: `models/${this.geminiModel}`,
-        outputAudioTranscription: {},
-        ...(this.systemInstruction
-          ? {
-              systemInstruction: {
-                parts: [{ text: this.systemInstruction }],
-              },
-            }
-          : {}),
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          translationConfig: {
-            targetLanguageCode: this.targetLanguage,
-            echoTargetLanguage: this.echoTargetLanguage,
-          },
-        },
-        realtimeInputConfig: {
-          automaticActivityDetection: {
-            disabled: false,
-          },
-        },
-        sessionResumption: this.resumptionHandle
-          ? { handle: this.resumptionHandle }
-          : {},
-      },
-    };
+    // Retreat round 4: built in retreat-engine.ts (translate = unchanged; interpret = general Live model).
+    const setupMessage = buildGeminiSetup({
+      engine: this.engine,
+      targetLanguage: this.targetLanguage,
+      systemInstruction: this.systemInstruction,
+      echoTargetLanguage: this.echoTargetLanguage,
+      resumptionHandle: this.resumptionHandle,
+    });
 
     console.log(
       `[TranslationBridge:${this.targetLanguage}] Sending Gemini setup (resuming: ${!!this.resumptionHandle}):`,

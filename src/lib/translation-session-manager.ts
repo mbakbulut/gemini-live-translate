@@ -31,12 +31,15 @@ import {
   systemInstructionFor,
   echoTargetLanguage,
 } from "./retreat.ts";
+import { describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
 
 export interface TranslationInfo {
   language: string;
   translatorIdentity: string;
   status: BridgeStatus;
   subscriberCount: number;
+  /** Round 4: which Gemini model serves this language, e.g. "gemini-3.8-live (interpret, …)". */
+  engine: string;
 }
 
 export interface SessionInfo {
@@ -66,7 +69,14 @@ class TranslationSessionManager {
   private starting: Map<string, { promise: Promise<TranslationBridge>; subscribers: number }> =
     new Map();
 
-  private constructor() {}
+  // Retreat round 4: read once at start-up (GEMINI_MODEL etc.); restart the server to change it.
+  private readonly engine: EngineConfig;
+
+  private constructor() {
+    this.engine = engineConfig();
+    for (const w of this.engine.warnings) console.warn(`[SessionManager] ${w}`);
+    console.log(`[SessionManager] Translation engine: ${describeEngine(this.engine)}`);
+  }
 
   static getInstance(): TranslationSessionManager {
     if (!globalForSessionManager.sessionManagerInstance) {
@@ -197,6 +207,8 @@ class TranslationSessionManager {
       // Retreat: the Risale instructions for the target language, unless the session set its own.
       systemInstruction: session?.systemInstruction ?? systemInstructionFor(targetLanguage),
       echoTargetLanguage: echoTargetLanguage(),
+      // Round 4: GEMINI_MODEL picks the model (default: 3.5 Live Translate).
+      engine: this.engine,
     };
 
     const bridge = new TranslationBridge(
@@ -249,6 +261,7 @@ class TranslationSessionManager {
         translatorIdentity: bridge.identity,
         status: bridge.status,
         subscriberCount: bridge.subscriberCount,
+        engine: describeEngine(bridge.engine),
       });
     }
     return result;

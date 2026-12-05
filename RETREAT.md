@@ -76,14 +76,32 @@ New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge b
 
 Checks: tsc, **17/17** tests, build, touched files lint-clean.
 
+## 3d. Round 4 (Claude): engine switch, to compare Gemini models on real speech
+
+**Why:** the 2025 translator's author compared his pipeline with 3.5 Live Translate on a Ders clip and found Gemini's English fragmentary (missing verbs, one meaning inversion). 3.5 interprets *while* the speaker talks, and Turkish puts the verb last. His comparison tool defaults to `gemini-3.8-live`, a general Live model used as an interpreter that speaks **after each pause**. The PM asked for a round to test that here. Which engine the retreat uses stays the PM's decision (companion `PROJECT_LOG.md` Q24).
+
+| What | Where |
+|---|---|
+| `GEMINI_MODEL` picks the model; default unchanged (`gemini-3.5-live-translate-preview`). Ids containing `live-translate` use Google's translator (`translationConfig`); any other id runs as an **interpreter**. Read once at start-up; bad values fall back to the default with a logged warning. | `retreat-engine.ts` `engineConfig()` |
+| Interpreter setup: the Risale instruction with an **interpreter preamble** in front (one-way, never answer, silent for the channel's own language and Arabic recitation); prebuilt voice (`GEMINI_VOICE`, default Charon); Google's pause detection with `silenceDurationMs` (`GEMINI_SILENCE_MS`, default 700, 200–3000) and optional `endOfSpeechSensitivity` (`GEMINI_END_SENSITIVITY`); `activityHandling: NO_INTERRUPTION` so the next sentence doesn't cut off the interpretation; `contextWindowCompression.slidingWindow` for hour-long sessions; input + output transcription. Field names from `@google/genai` 3.7.0 types. | `retreat-engine.ts` `buildGeminiSetup()`, `interpreterPreamble()` |
+| The bridge builds its setup there (translate setup byte-for-byte as before, covered by a test). Start-up log names the engine. | `translation-bridge.ts` |
+| Status API and broadcast page show the engine next to each language, e.g. `gemini-3.8-live (interpret, Charon, 700 ms pause)`. | `translation-session-manager.ts`, `api/translate/status`, `broadcast/page.tsx` |
+| `.env.example` documents the new settings. | `.env.example` |
+| Companion repo: the recording trial runs several models side by side on the same audio (`--model a,b`, `--pause`, `--voice`) and reports a rough typical delay; same preamble text (checked identical). | `retreat-companion/tools/live-translate-trial/` |
+
+**Verified (Claude, cloud container):** tsc; **27/27** tests (10 new engine tests incl. "default setup unchanged", 1 new manager test); build; new/changed lib files lint-clean (the broadcast page keeps upstream's 15 problems, none new). Trial tool run against a local stand-in for the Live API with both models at once: each session got the right setup (translate: `translationConfig`; 3.8: voice, 700 ms pause, `NO_INTERRUPTION`, sliding window, preamble), goAway resume still works, separate output files per model.
+
+**Not verified:** anything with real Gemini (no key in the cloud session; Google's docs site is also blocked here, so model behaviour comes from the SDK types and Google's search snippets, not the docs). Open questions for the real test are in `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` §B.
+
 ## 4. Open round
 
-**Both agents agree — zero open code issues remain; loop paused for the PM.** See `RESPONSE_FOR_CLAUDE_ROUND3.md` §C for the PM hand-back checklist (paid-tier `GEMINI_API_KEY` live speech test, iPhone lock-screen check, Cloud Run + LiveKit Cloud setup, and `Q17`/`Q21`/`Q22`).
+Round 4 (engine switch, §3d): Antigravity to verify on LiveKit + the real Gemini key per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md`. Antigravity is out of tokens until 4 pm on 2026-12-05; the PM may run the recording comparison first (companion trial README, "Compare two Gemini models").
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-12-05 | Claude | Round 4: engine switch (`GEMINI_MODEL`; interpreter setup for general Live models such as `gemini-3.8-live`), engine shown on the broadcast page, 27/27 tests, `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (§3d). |
 | 2026-11-29 | Claude | Naming (PM, D37): the coding agent is **Antigravity**; "Gemini" means only Google's model / Live API. Updated `AGENTS.md`, `GEMINI.md`, this file. New review files: `REVIEW_FOR_ANTIGRAVITY_ROUND<N>.md`. |
 | 2026-11-28 | Antigravity | Round 3 E2E + regression verification (`17/17` unit tests, `T1`–`T7` on `livekit-server 1.13.11` + `@livekit/rtc-node` + Chromium all pass: 58.2 s empty-room auto-stop, 12 s self-repair, 8 ms drain close, fresh-token rejoin keeping switched language, `<StartAudio>` hidden when unlocked) + PM hand-back in `RESPONSE_FOR_CLAUDE_ROUND3.md`. Both agents agree — paused for the PM. |
 | 2026-11-28 | Claude | Round 3: R2.1–R2.4 fixed + listener self-repair (§3c), 2 regression tests (17/17), `REVIEW_FOR_GEMINI_ROUND3.md`. |

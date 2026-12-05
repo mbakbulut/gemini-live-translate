@@ -16,13 +16,15 @@ class FakeBridge {
   sessionId: string;
   targetLanguage: string;
   config: { systemInstruction?: string; echoTargetLanguage?: boolean };
+  engine: { model: string; mode: string } | undefined;
   private settle!: { resolve: () => void; reject: (e: Error) => void };
   constructor(
     sessionId: string,
     targetLanguage: string,
     _organizer: string,
-    config: { systemInstruction?: string; echoTargetLanguage?: boolean }
+    config: { systemInstruction?: string; echoTargetLanguage?: boolean; engine?: { model: string; mode: string } }
   ) {
+    this.engine = config.engine;
     this.sessionId = sessionId;
     this.targetLanguage = targetLanguage;
     this.config = config;
@@ -204,4 +206,14 @@ test("R2.1: an old bridge's onStop does not remove the bridge that replaced it",
   await stopping;
   assert.equal(manager.getActiveTranslations("main-hall").length, 1);
   assert.equal(b.status, "active");
+});
+
+test("round 4: the bridge gets the engine, and the status list names it", async () => {
+  const p = manager.getOrCreate("main-hall", "en", "organizer-host");
+  await tick();
+  assert.equal(FakeBridge.all[0].engine?.model, "gemini-3.5-live-translate-preview");
+  assert.equal(FakeBridge.all[0].engine?.mode, "translate");
+  FakeBridge.all[0].finishStart();
+  await p;
+  assert.equal(manager.getActiveTranslations("main-hall")[0].engine, "gemini-3.5-live-translate-preview (translate)");
 });
