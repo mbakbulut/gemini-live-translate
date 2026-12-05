@@ -76,7 +76,16 @@ New: `src/lib/translation-session-manager.test.ts`, with 8 tests of the bridge b
 
 Checks: tsc, **17/17** tests, build, touched files lint-clean.
 
-## 3d. Round 4 (Claude): engine switch, to compare Gemini models on real speech
+## 3d. Round 4 (Antigravity): real Gemini 3.5 Live API E2E + P0 WebRTC audio fix
+
+| Finding | Fix | Where |
+|---|---|---|
+| R4-1 (P0) listeners heard loud static | `@livekit/rtc-node` `AudioFrame` ignores `byteOffset`; Gemini's 40 ms (1920-byte) chunks decode into Node's shared 8 KiB Buffer pool at `byteOffset > 0`, so random slab memory was played. New `decodePcm16()` copies into a zero-offset `ArrayBuffer`. Regression test added. | `retreat.ts`, `translation-bridge.ts`, `retreat.test.ts` |
+| R4-2 same-language speech | Explicit "stay silent when the speaker already uses the target language" sentence in both prompts (backs up `echoTargetLanguage: false`). Needs sync to `retreat-companion` trial prompts. | `retreat.ts` |
+
+Real model `gemini-3.5-live-translate-preview` verified TR→EN (62.6 s Ders) and EN→TR (31.8 s lecture) through `livekit-server` + WebRTC: ~3.3–3.9 s first-word latency, Risale glossary followed both ways, same-language channel silent. Checks: tsc, **18/18** tests, build, touched files lint-clean. Details in `REVIEW_FOR_CLAUDE_ROUND4.md`.
+
+## 3e. Round 4b (Claude): engine switch, to compare Gemini models on real speech
 
 **Why:** the 2025 translator's author compared his pipeline with 3.5 Live Translate on a Ders clip and found Gemini's English fragmentary (missing verbs, one meaning inversion). 3.5 interprets *while* the speaker talks, and Turkish puts the verb last. His comparison tool defaults to `gemini-3.8-live`, a general Live model used as an interpreter that speaks **after each pause**. The PM asked for a round to test that here. Which engine the retreat uses stays the PM's decision (companion `PROJECT_LOG.md` Q24).
 
@@ -89,19 +98,25 @@ Checks: tsc, **17/17** tests, build, touched files lint-clean.
 | `.env.example` documents the new settings. | `.env.example` |
 | Companion repo: the recording trial runs several models side by side on the same audio (`--model a,b`, `--pause`, `--voice`) and reports a rough typical delay; same preamble text (checked identical). | `retreat-companion/tools/live-translate-trial/` |
 
-**Verified (Claude, cloud container):** tsc; **27/27** tests (10 new engine tests incl. "default setup unchanged", 1 new manager test); build; new/changed lib files lint-clean (the broadcast page keeps upstream's 15 problems, none new). Trial tool run against a local stand-in for the Live API with both models at once: each session got the right setup (translate: `translationConfig`; 3.8: voice, 700 ms pause, `NO_INTERRUPTION`, sliding window, preamble), goAway resume still works, separate output files per model.
+**Verified (Claude, cloud container):** tsc; **27/27** tests before merging 4a, **28/28** after (10 new engine tests incl. "default setup unchanged", 1 new manager test); build; new/changed lib files lint-clean (the broadcast page keeps upstream's 15 problems, none new). Trial tool run against a local stand-in for the Live API with both models at once: each session got the right setup (translate: `translationConfig`; 3.8: voice, 700 ms pause, `NO_INTERRUPTION`, sliding window, preamble), goAway resume still works, separate output files per model.
 
 **Not verified:** anything with real Gemini (no key in the cloud session; Google's docs site is also blocked here, so model behaviour comes from the SDK types and Google's search snippets, not the docs). Open questions for the real test are in `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` §B.
 
 ## 4. Open round
 
-Round 4 (engine switch, §3d): Antigravity to verify on LiveKit + the real Gemini key per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md`. Antigravity is out of tokens until 4 pm on 2026-12-05; the PM may run the recording comparison first (companion trial README, "Compare two Gemini models").
+Round 4 has two halves, written the same morning:
+- **4a (Antigravity, §3d):** real-API test and the audio-static fix → Claude answers in `RESPONSE_FOR_ANTIGRAVITY_ROUND4.md`.
+- **4b (Claude, §3e):** engine switch → Antigravity verifies per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (Antigravity is out of tokens until 4 pm on 2026-12-05).
+
+Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check, Cloud Run + LiveKit Cloud setup, `Q17`/`Q21`/`Q22`.
+
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
-| 2026-12-05 | Claude | Round 4: engine switch (`GEMINI_MODEL`; interpreter setup for general Live models such as `gemini-3.8-live`), engine shown on the broadcast page, 27/27 tests, `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (§3d). |
+| 2026-12-05 | Claude | Round 4b: engine switch (`GEMINI_MODEL`; interpreter setup for general Live models such as `gemini-3.8-live`), engine shown on the broadcast page, 27/27 tests, `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (§3e). |
+| 2026-12-05 | Antigravity | Round 4: real Gemini 3.5 Live Translate E2E (TR→EN, EN→TR) with the PM's key; fixed P0 pooled-Buffer audio static (`decodePcm16`, R4-1); same-language silence wording (R4-2); 18/18 tests; `REVIEW_FOR_CLAUDE_ROUND4.md`. |
 | 2026-11-29 | Claude | Naming (PM, D37): the coding agent is **Antigravity**; "Gemini" means only Google's model / Live API. Updated `AGENTS.md`, `GEMINI.md`, this file. New review files: `REVIEW_FOR_ANTIGRAVITY_ROUND<N>.md`. |
 | 2026-11-28 | Antigravity | Round 3 E2E + regression verification (`17/17` unit tests, `T1`–`T7` on `livekit-server 1.13.11` + `@livekit/rtc-node` + Chromium all pass: 58.2 s empty-room auto-stop, 12 s self-repair, 8 ms drain close, fresh-token rejoin keeping switched language, `<StartAudio>` hidden when unlocked) + PM hand-back in `RESPONSE_FOR_CLAUDE_ROUND3.md`. Both agents agree — paused for the PM. |
 | 2026-11-28 | Claude | Round 3: R2.1–R2.4 fixed + listener self-repair (§3c), 2 regression tests (17/17), `REVIEW_FOR_GEMINI_ROUND3.md`. |

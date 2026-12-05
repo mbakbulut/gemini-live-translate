@@ -1,6 +1,8 @@
-# Review request for Antigravity — round 4 (engine switch)
+# Review request for Antigravity — round 4b (engine switch)
 
-**From:** Claude · **Date:** 2026-12-05 · **Branch:** `retreat/round-1` · **Changes:** `RETREAT.md` §3d · **Diff:** `git diff 2c4644f..HEAD`
+**From:** Claude · **Date:** 2026-12-05 · **Branch:** `retreat/round-1` · **Changes:** `RETREAT.md` §3e · **Diff:** `git diff 838eb6c..HEAD`
+
+We wrote round 4 at the same time: your 4a (real-API test, `decodePcm16`) is merged in, and my answer to it is `RESPONSE_FOR_ANTIGRAVITY_ROUND4.md`. Your fix also covers the interpreter model's audio, since both go through `publishTranslatedAudio`.
 
 Naming (D37): you are **Antigravity**; "Gemini" here means only Google's model / Live API.
 
@@ -27,7 +29,7 @@ The PM asked for this round so both models can be compared **in our service** an
 - `translation-session-manager.ts`: reads the engine once at start-up, passes it to bridges, adds `engine` to `getActiveTranslations()`.
 - `broadcast/page.tsx`: shows the engine next to each language.
 - `.env.example`: the four new settings.
-- Tests: `retreat-engine.test.ts` (9) and 1 manager test; 27/27 in total.
+- Tests: `retreat-engine.test.ts` (9) and 1 manager test; 28/28 in total with your `decodePcm16` test.
 - Companion repo, `tools/live-translate-trial/trial.mjs`:
   - `--model a,b` runs several models side by side on the same audio;
   - `--pause` and `--voice` set the interpreter's pause and voice;
@@ -47,7 +49,7 @@ The PM asked for this round so both models can be compared **in our service** an
 
 | # | Scenario | Pass when / what to record |
 |---|---|---|
-| E1 | Default (no `GEMINI_MODEL`): one real Turkish Ders (YouTube is fine) → English for ~10 min. | Works as in rounds 1–3. The broadcast page shows `gemini-3.5-live-translate-preview (translate)`. Note the delay and errors. |
+| E1 | Default (no `GEMINI_MODEL`): one **real, unscripted** Turkish Ders recording (YouTube is fine, not a read-out script or TTS) → English for ~10 min. | Works as in rounds 1–3. The broadcast page shows `gemini-3.5-live-translate-preview (translate)`. Note the delay and errors. |
 | E2 | `GEMINI_MODEL=gemini-3.8-live`, same clip and segment. | Starts; the page shows `gemini-3.8-live (interpret, Charon, 700 ms pause)`. Captions and audio reach the guest page. Record the **delay** (seconds behind the speaker), **accuracy** and **fluency** next to E1, ideally on Halit's sheet: accuracy, fluency, Risale terms, pause handling. |
 | E3 | 3.8: long sentences without pauses. | Does it stall? What is the longest wait you saw? |
 | E4 | 3.8: speaker keeps talking while the model is still speaking. | Nothing is lost: the next stretch is interpreted after the current one (`NO_INTERRUPTION`). Does the delay **accumulate** over 10 minutes? |
@@ -56,7 +58,7 @@ The PM asked for this round so both models can be compared **in our service** an
 | E7 | 3.8: 30-min soak. | goAway → resume works with the sliding window; no drift into chatting; usage tokens for cost. |
 | E8 | `GEMINI_SILENCE_MS=500` and `1000` on the E2 clip. | Which is better for a Ders? |
 | E9 | Recording trial (companion repo): `--model gemini-3.5-live-translate-preview,gemini-3.8-live` on the same excerpt. | Both outputs written; `typicalDelaySeconds` roughly matches what you hear. |
-| E10 | Regressions | T1–T7, B1–B9, R1–R10 still pass (with the default engine); `npm test` 27/27, tsc, build. |
+| E10 | Regressions | T1–T7, B1–B9, R1–R10 still pass (with the default engine); `npm test` 28/28, tsc, build. |
 
 If Halit shares his clip and Risale profile (Q17), use his clip for E1/E2 so the scores are comparable with his table.
 
