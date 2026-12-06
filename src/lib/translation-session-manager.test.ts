@@ -148,6 +148,24 @@ test("a failed start leaves nothing behind and the next request starts fresh", a
   assert.equal((await b).subscriberCount, 1);
 });
 
+test("round 5b (Antigravity R5-4): a failed start shows on the status list until the language starts", async () => {
+  const a = manager.getOrCreate("main-hall", "en", "organizer-host");
+  await tick();
+  FakeBridge.all[0].failStart("402 Your prepayment credits are depleted");
+  await assert.rejects(a);
+  const [row] = manager.getActiveTranslations("main-hall");
+  assert.equal(row.language, "en");
+  assert.equal(row.status, "error");
+  assert.match(row.error ?? "", /account problem/);
+  assert.doesNotMatch(row.error ?? "", /402|prepayment/, "details stay in the server log");
+  const b = manager.getOrCreate("main-hall", "en", "organizer-host");
+  await tick();
+  FakeBridge.all[1].finishStart();
+  await b;
+  assert.equal(manager.getActiveTranslations("main-hall").length, 1);
+  assert.equal(manager.getActiveTranslations("main-hall")[0].error, undefined);
+});
+
 test("last listener leaving a running bridge stops it", async () => {
   const p = manager.getOrCreate("main-hall", "en", "organizer-host");
   await tick();

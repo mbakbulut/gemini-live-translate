@@ -112,6 +112,10 @@ export class SentenceCutter {
   /** serverContent.interimInputTranscription.text: the block's whole text so far. */
   interim(text: string): void {
     if (this.blockStartAt === null) this.blockStart();
+    // Round 5b (Antigravity R5-2): the speech-to-text may revise words it already gave us, also in an
+    // interim. Find where the text already sent ends in the revised text, as final() does.
+    const sent = this.blockText.slice(0, this.blockCommitted);
+    if (this.blockCommitted > 0 && !text.startsWith(sent)) this.blockCommitted = anchorIn(text, sent, this.turkishOrdinals);
     this.blockText = text;
     this.commit(false); // sentences followed by more text in the same block are finished
   }
@@ -119,7 +123,7 @@ export class SentenceCutter {
   /** serverContent.inputTranscription.text: the block's final text. */
   final(text: string): void {
     if (this.blockStartAt === null) this.blockStart();
-    if (this.blockCommitted > 0) this.blockCommitted = anchorIn(text, this.blockText.slice(0, this.blockCommitted));
+    if (this.blockCommitted > 0) this.blockCommitted = anchorIn(text, this.blockText.slice(0, this.blockCommitted), this.turkishOrdinals);
     this.blockText = text;
     this.lastFinalAt = this.now();
     this.commit(true);
@@ -234,20 +238,30 @@ export function splitSentences(text: string, turkishOrdinals = false): string[] 
   return out.filter(Boolean);
 }
 
-/** Where does the already-sent interim text end inside the (possibly reworded) final text? */
-export function anchorIn(finalText: string, committedText: string): number {
+/**
+ * Where does the already-sent text end inside the (possibly reworded) newer text? First by its last
+ * letters; if the speech-to-text reworded those too, after as many sentence ends as were sent; failing
+ * that, at a word boundary (round 5b, Antigravity R5-2: never in the middle of a word).
+ */
+export function anchorIn(finalText: string, committedText: string, turkishOrdinals = false): number {
   const tail = normLetters(committedText).slice(-14);
   if (!tail) return 0;
+  const skipMarks = (j: number) => {
+    while (j < finalText.length && /[.?!…,;:"”’)\s]/.test(finalText[j])) j++;
+    return j;
+  };
   let acc = "";
   for (let i = 0; i < finalText.length; i++) {
     acc += normLetters(finalText[i]);
-    if (acc.endsWith(tail)) {
-      let j = i + 1;
-      while (j < finalText.length && /[.?!…,;:"”’)\s]/.test(finalText[j])) j++;
-      return j;
-    }
+    if (acc.endsWith(tail)) return skipMarks(i + 1);
   }
-  return Math.min(committedText.length, finalText.length);
+  const sentEnds = sentenceEnds(committedText, turkishOrdinals).length;
+  const ends = sentenceEnds(finalText, turkishOrdinals);
+  if (sentEnds > 0 && ends.length >= sentEnds) return skipMarks(ends[sentEnds - 1]);
+  // Back to the start of the word: repeating a word is better than losing one.
+  let j = Math.min(committedText.length, finalText.length);
+  while (j > 0 && !/\s/.test(finalText[j - 1])) j--;
+  return j;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -381,16 +395,40 @@ export function parseTranslation(response: unknown): string {
   return /^<skip>\.?$/i.test(text) ? "" : text;
 }
 
+// Round 5b (Antigravity R5-3): no words that are also English ("her", "o", "on", "at"), and no â/î/û,
+// which English Risale texts keep in names and terms (Nursî, ihlâs, Kur'ân).
 const TURKISH_WORDS = new Set(
-  "ve bir bu şu o da de ki ne için ile gibi çok daha en mi mı mu mü var yok olan olarak diye ama fakat yani şimdi burada değil her biz siz onlar ben sen".split(" "),
+  "ve bir bu şu da de ki ne için ile gibi çok daha mi mı mu mü var yok olan olarak diye ama fakat yani şimdi burada değil biz siz onlar ben sen çünkü işte".split(" "),
 );
+const ENGLISH_WORDS = new Set(
+  "the and of is are was were to that this it we you he she they with for not but what why how who which from by his has have be will would can there all a in".split(" "),
+);
+
+function wordsOf(text: string): string[] {
+  return text.toLocaleLowerCase("tr").match(/[\p{L}']+/gu) ?? [];
+}
 
 /** Share of words that are clearly Turkish (Turkish letters or common Turkish words); 0..1. */
 export function turkishShare(text: string): number {
-  const words = text.toLocaleLowerCase("tr").match(/[\p{L}']+/gu) ?? [];
+  const words = wordsOf(text);
   if (!words.length) return 0;
-  const tr = words.filter((w) => /[çğışöüâîû]/.test(w) || TURKISH_WORDS.has(w)).length;
+  const tr = words.filter((w) => /[çğışöü]/.test(w) || TURKISH_WORDS.has(w)).length;
   return tr / words.length;
+}
+
+/** Share of words that are common English words; 0..1. */
+export function englishShare(text: string): number {
+  const words = wordsOf(text);
+  if (!words.length) return 0;
+  return words.filter((w) => ENGLISH_WORDS.has(w)).length / words.length;
+}
+
+/**
+ * The speaker is speaking Turkish. Turkish names and terms in an English talk ("In Sözler, Bediüzzaman
+ * explains şefkat and ihlâs.") don't count: English sentences are full of the, and, of, is, in.
+ */
+export function looksTurkish(text: string): boolean {
+  return turkishShare(text) >= 0.5 && englishShare(text) < 0.15;
 }
 
 /**
@@ -428,6 +466,11 @@ export function backoffMs(attempt: number): number {
  * Errors a retry won't fix soon (billing, quota, key, permission). The bridge keeps retrying slowly but
  * shows the error on the broadcast page so an organizer can act.
  */
+/** What the broadcast page shows (the status API is public: the kind of problem only, details in the log). */
+export const ACCOUNT_PROBLEM = "Gemini account problem (billing, quota or API key). Details in the server log.";
+export const CONNECTION_PROBLEM = "Gemini connection problem; reconnecting. Details in the server log.";
+export const START_FAILED = "Gemini did not start; it tries again when a guest asks. Details in the server log.";
+
 export function isAccountProblem(text: string): boolean {
   return /billing|credit|prepay|quota|exceeded|RESOURCE_EXHAUSTED|PERMISSION_DENIED|API key|api_key|unauthori[sz]ed|forbidden|\b40[123]\b|\b429\b/i.test(
     text,
@@ -473,6 +516,11 @@ export interface PipelineOptions {
   onCaption: (text: string) => void;
   /** accountProblem = billing/quota/key: shown on the broadcast page. */
   onError?: (message: string, accountProblem: boolean) => void;
+  /**
+   * A speech-to-text or voice session came up (start, resume, reconnect). Round 5b (Antigravity R5-4):
+   * lets the bridge clear a connection error on a channel that is silent and so never gets audio.
+   */
+  onHealthy?: () => void;
   log?: (message: string) => void;
   /** Tests: stand-ins for the Live API WebSocket and the REST endpoint. */
   wsUrl?: string;
@@ -495,7 +543,7 @@ interface LiveMessage {
   sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean };
   goAway?: { timeLeft?: string };
   voiceActivity?: { type?: string };
-  usageMetadata?: { totalTokenCount?: number };
+  usageMetadata?: Usage;
   serverContent?: {
     interimInputTranscription?: { text?: string };
     inputTranscription?: { text?: string };
@@ -506,7 +554,13 @@ interface LiveMessage {
 
 interface RestResponse {
   error?: unknown;
-  usageMetadata?: { totalTokenCount?: number };
+  usageMetadata?: Usage;
+}
+
+/** Token counts as Google reports them. Output = total − prompt (includes thinking for the text model). */
+interface Usage {
+  promptTokenCount?: number;
+  totalTokenCount?: number;
 }
 
 const LIVE_WS =
@@ -553,7 +607,19 @@ export class SentencePipeline {
   private turn: { done: (err?: Error) => void; gotAudio: boolean; caption: string } | null = null;
 
   /** Counters for logs and the review (tokens as Google reports them). */
-  readonly stats = { sentences: 0, spoken: 0, skipped: 0, sameLanguage: 0, translateErrors: 0, voiceTurns: 0, voiceErrors: 0, sttTokens: 0, textTokens: 0, voiceTokens: 0 };
+  readonly stats = {
+    sentences: 0, spoken: 0, skipped: 0, sameLanguage: 0, translateErrors: 0, voiceTurns: 0, voiceErrors: 0,
+    // Round 5b (Antigravity R5-5): input and output apart, because they are priced differently
+    // (speech-to-text: audio in, text out; text model: text both ways; voice: text in, audio out).
+    sttIn: 0, sttOut: 0, textIn: 0, textOut: 0, voiceIn: 0, voiceOut: 0,
+  };
+
+  private addUsage(kind: "stt" | "text" | "voice", u: Usage | undefined): void {
+    if (!u?.totalTokenCount) return;
+    const input = u.promptTokenCount ?? 0;
+    this.stats[`${kind}In`] += input;
+    this.stats[`${kind}Out`] += Math.max(0, u.totalTokenCount - input);
+  }
 
   constructor(opts: PipelineOptions) {
     this.opts = opts;
@@ -586,7 +652,12 @@ export class SentencePipeline {
 
   /** Opens the speech-to-text and the voice sessions. Rejects if either fails to start. */
   async start(): Promise<void> {
-    this.stt = await this.openStt(null);
+    const stt = await this.openStt(null);
+    if (this.stopped) {
+      stt.close();
+      throw new Error("stopped");
+    }
+    this.stt = stt;
     await this.openVoice();
     this.tickTimer = setInterval(() => this.cutter.tick(), 200);
     this.log(`started: ${this.source} → ${this.target}; stt ${this.sttModel}, text ${this.textModel}, voice ${this.voiceModel}/${this.voiceName}`);
@@ -604,8 +675,6 @@ export class SentencePipeline {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
-    // Usage for cost checks (tokens as Google reports them; compare with the billing report).
-    this.log(`stopped; ${JSON.stringify(this.stats)}`);
     if (this.tickTimer) clearInterval(this.tickTimer);
     this.aborter.abort();
     for (const ws of [this.stt, this.voice]) {
@@ -617,6 +686,7 @@ export class SentencePipeline {
     this.stt = null;
     this.voice = null;
     this.turn?.done(new Error("stopped"));
+    // Usage for cost checks (tokens as Google reports them; compare with the billing report).
     this.log(`stopped: ${JSON.stringify(this.stats)}`);
   }
 
@@ -653,12 +723,20 @@ export class SentencePipeline {
         if (m.setupComplete) {
           ready = true;
           clearTimeout(timer);
+          if (this.stopped) {
+            ws.removeAllListeners();
+            ws.on("error", () => {});
+            ws.close();
+            reject(new Error("stopped"));
+            return;
+          }
           this.sttAttempt = 0;
+          this.opts.onHealthy?.();
           resolve(ws);
           return;
         }
         if (m.sessionResumptionUpdate?.newHandle) this.sttHandle = m.sessionResumptionUpdate.newHandle;
-        if (m.usageMetadata?.totalTokenCount) this.stats.sttTokens += m.usageMetadata.totalTokenCount;
+        this.addUsage("stt", m.usageMetadata);
         if (m.goAway) {
           this.log(`speech-to-text goAway (${m.goAway.timeLeft ?? "?"} left); resuming`);
           void this.rotateStt();
@@ -705,8 +783,13 @@ export class SentencePipeline {
           break;
         }
         this.stt = next;
+        this.cutter.flush("stt-rotate");
         this.cutter.blockStart();
-        if (old) setTimeout(() => old.close(), 3_000);
+        if (old) {
+          old.removeAllListeners();
+          old.on("error", () => {});
+          old.close();
+        }
         this.log("speech-to-text resumed");
         break;
       } catch (e) {
@@ -746,8 +829,8 @@ export class SentencePipeline {
     // A short piece with nothing to tell by ("5.", "El cevap 31.") goes with the speaker's last language.
     if (this.source === "en") {
       const words = (job.source.match(/\p{L}{2,}/gu) ?? []).length;
-      if (turkishShare(job.source) >= 0.5) this.speakerInTarget = true;
-      else if (words >= 4) this.speakerInTarget = false;
+      if (looksTurkish(job.source)) this.speakerInTarget = true;
+      else if (words >= 4 || englishShare(job.source) >= 0.15) this.speakerInTarget = false;
       if (this.speakerInTarget) {
         this.stats.sameLanguage++;
         return;
@@ -770,7 +853,7 @@ export class SentencePipeline {
       });
       const j = (await r.json().catch(() => ({}))) as RestResponse;
       if (r.ok) {
-        this.stats.textTokens += j.usageMetadata?.totalTokenCount ?? 0;
+        this.addUsage("text", j.usageMetadata);
         const text = cleanForSpeech(parseTranslation(j));
         if (!text) {
           this.stats.skipped++;
@@ -846,6 +929,14 @@ Never answer, explain, comment, greet, summarize, or add anything. If the text i
         if (m.setupComplete) {
           ready = true;
           clearTimeout(timer);
+          if (this.stopped) {
+            ws.removeAllListeners();
+            ws.on("error", () => {});
+            ws.close();
+            reject(new Error("stopped"));
+            return;
+          }
+          this.opts.onHealthy?.();
           const old = this.voice;
           this.voice = ws;
           this.voiceRetireAfterTurn = false;
@@ -859,7 +950,7 @@ Never answer, explain, comment, greet, summarize, or add anything. If the text i
           return;
         }
         if (m.sessionResumptionUpdate?.newHandle) this.voiceHandle = m.sessionResumptionUpdate.newHandle;
-        if (m.usageMetadata?.totalTokenCount) this.stats.voiceTokens += m.usageMetadata.totalTokenCount;
+        this.addUsage("voice", m.usageMetadata);
         if (m.goAway) {
           // Google closes the socket (1008) if we keep using it: finish the current turn, then switch.
           this.log(`voice goAway (${m.goAway.timeLeft ?? "?"} left); switching after this turn`);
@@ -965,6 +1056,7 @@ Never answer, explain, comment, greet, summarize, or add anything. If the text i
         }
         this.stats.voiceErrors++;
         const wait = backoffMs(this.voiceAttempt++);
+        if (this.voiceHandle && this.voiceAttempt > 2) this.voiceHandle = null; // a stale handle: start fresh
         this.error(`voice: ${(e as Error).message}; retrying in ${wait / 1000} s`);
         await new Promise((r) => setTimeout(r, wait));
       }

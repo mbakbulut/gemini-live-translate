@@ -14,6 +14,7 @@ import {
   glossaryFor,
   isAccountProblem,
   isEcho,
+  looksTurkish,
   normalizeTurkish,
   parseTranslation,
   scrubKey,
@@ -138,6 +139,18 @@ test("cutter: flush sends what is pending (speech-to-text reconnect)", () => {
 test("anchorIn finds the end of sent text inside a reworded final", () => {
   const final = "Üstad iki temsil vermiş. İkincisini okuyacağız.";
   assert.equal(final.slice(anchorIn(final, "Üstad iki temsil vermiş.")), "İkincisini okuyacağız.");
+});
+
+test("round 5b (Antigravity R5-2): an interim that rewords sent words loses nothing", () => {
+  // Antigravity's reproduction: the second interim is shorter and reworded; before, "Ikinci cum" was lost.
+  const { c, out } = cutter();
+  c.blockStart();
+  c.interim("Birinci uzun cumlemiz budur. Iki");
+  c.interim("Birinci cumle bu. Ikinci cumle burada biter. Ucuncu");
+  assert.deepEqual(out.map((s) => s.text), ["Birinci uzun cumlemiz budur.", "Ikinci cumle burada biter."]);
+  // No sentence end to count by: back to a word start, never mid-word.
+  const t = "abc defgh ijk lmn";
+  assert.equal(t.slice(anchorIn(t, "xyz qrstu")), "defgh ijk lmn");
 });
 
 test("glossary: the PM's file loads, and terms are found with suffixes, variants and missing circumflexes", () => {
@@ -369,6 +382,15 @@ test("same language: Turkish speech is recognised, and an echoed 'translation' i
   assert.ok(!isEcho("Üstad says", "Üstad diyor"));
 });
 
+test("round 5b (Antigravity R5-3): an English talk full of Risale names and terms is not taken for Turkish", () => {
+  assert.ok(!looksTurkish("In Sözler, Bediüzzaman Said Nursî explains şefkat and ihlâs."));
+  assert.ok(!looksTurkish("O man! Look at her."), "'o' and 'her' are English too");
+  assert.ok(!looksTurkish("The Risale-i Nur is a commentary on the Qur'ân."));
+  assert.ok(looksTurkish("Burada yalnız şu kadar deriz ki Cenab-ı Hak bize gayet yakındır."));
+  assert.ok(looksTurkish("Beşinci."));
+  assert.ok(looksTurkish("Bu Söz'de Bediüzzaman şunu söyler."));
+});
+
 test("splitSentences: a Turkish ordinal is not a sentence end", () => {
   assert.deepEqual(splitSentences("4. nükte burası ve 24. mektubun 2. zeylin 4. nüktesi. 70.000 perde arkasında."), [
     "4. nükte burası ve 24. mektubun 2. zeylin 4. nüktesi.",
@@ -435,6 +457,7 @@ test("pipeline: Turkish channel stays silent for Turkish speech; an idle voice c
   });
   const captions: string[] = [];
   const errors: string[] = [];
+  let healthy = 0;
   const p = new SentencePipeline({
     apiKey: "test-key",
     targetLanguage: "tr",
@@ -443,6 +466,7 @@ test("pipeline: Turkish channel stays silent for Turkish speech; an idle voice c
     onAudio: () => {},
     onCaption: (t) => captions.push(t),
     onError: (e) => errors.push(e),
+    onHealthy: () => healthy++,
     log: () => {},
   });
   const say = (text: string) => {
@@ -465,6 +489,9 @@ test("pipeline: Turkish channel stays silent for Turkish speech; an idle voice c
     assert.deepEqual(captions, ["Ana Salon'a hoş geldiniz."]);
     assert.equal(voiceSockets, 2, "a fresh reader session was opened for the passage");
     assert.ok(p.stats.sameLanguage >= 1);
+    // Round 5b (R5-4): every session that comes up is reported (speech-to-text, reader, fresh reader),
+    // so the bridge can clear a connection line on this silent channel.
+    assert.equal(healthy, 3);
   } finally {
     await p.stop();
     await new Promise((r) => wss.close(r));

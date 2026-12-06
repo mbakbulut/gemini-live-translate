@@ -6,3 +6,7 @@ node_modules
 !.env.example
 *.wav
 *.mp3
+*.ogg
+*.webm
+*.pcm
+round5-assets

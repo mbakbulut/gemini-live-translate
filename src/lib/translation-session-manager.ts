@@ -33,6 +33,7 @@ import {
   envValue,
 } from "./retreat.ts";
 import { describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
+import { ACCOUNT_PROBLEM, isAccountProblem, START_FAILED } from "./retreat-pipeline.ts";
 
 export interface TranslationInfo {
   language: string;
@@ -71,6 +72,12 @@ class TranslationSessionManager {
   // the bridge gets that count once it is up, and is stopped at once if nobody is left (round 2).
   private starting: Map<string, { promise: Promise<TranslationBridge>; subscribers: number }> =
     new Map();
+
+  // Round 5b (Antigravity R5-4): a language whose bridge failed to start (bad key, no credit) left no
+  // row on the broadcast page. The failure is kept here, keyed "sessionId:language", for START_ERROR_MS
+  // or until that language starts.
+  private startErrors: Map<string, { error: string; at: number }> = new Map();
+  static readonly START_ERROR_MS = 10 * 60_000;
 
   // Retreat round 4: read once at start-up (GEMINI_MODEL etc.); restart the server to change it.
   private readonly engine: EngineConfig;
@@ -246,19 +253,36 @@ class TranslationSessionManager {
     try {
       await bridge.start();
       bridge.subscriberCount = 1;
+      this.startErrors.delete(`${sessionId}:${targetLanguage}`);
       return bridge;
     } catch (error) {
       // Clean up on failure
       languageMap.delete(targetLanguage);
+      // Not when the organizer left during the start (the bridge was stopped on purpose).
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/stopped/i.test(message)) {
+        this.startErrors.set(`${sessionId}:${targetLanguage}`, {
+          error: isAccountProblem(message) ? ACCOUNT_PROBLEM : START_FAILED,
+          at: Date.now(),
+        });
+      }
       throw error;
     }
   }
 
   getActiveTranslations(sessionId: string): TranslationInfo[] {
-    const languageMap = this.translations.get(sessionId);
-    if (!languageMap) return [];
+    const languageMap = this.translations.get(sessionId) ?? new Map<string, TranslationBridge>();
 
     const result: TranslationInfo[] = [];
+    for (const [key, failed] of this.startErrors) {
+      const [sid, language] = [key.slice(0, key.lastIndexOf(":")), key.slice(key.lastIndexOf(":") + 1)];
+      if (sid !== sessionId || languageMap.has(language)) continue;
+      if (Date.now() - failed.at > TranslationSessionManager.START_ERROR_MS) {
+        this.startErrors.delete(key);
+        continue;
+      }
+      result.push({ language, translatorIdentity: "", status: "error", subscriberCount: 0, engine: describeEngine(this.engine), error: failed.error });
+    }
     for (const [language, bridge] of languageMap) {
       result.push({
         language,
@@ -343,6 +367,7 @@ class TranslationSessionManager {
       languageMap.clear();
       this.translations.delete(sessionId);
     }
+    for (const key of this.startErrors.keys()) if (key.startsWith(`${sessionId}:`)) this.startErrors.delete(key);
     this.sessions.delete(sessionId);
     console.log(
       `[SessionManager] Removed all bridges and session for ${sessionId}`

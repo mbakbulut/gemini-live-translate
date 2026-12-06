@@ -42,7 +42,7 @@ import {
 import WebSocket from "ws";
 import { buildGeminiSetup, describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
 import { decodePcm16 } from "./retreat.ts";
-import { backoffMs, isAccountProblem, scrubKey, SentencePipeline } from "./retreat-pipeline.ts";
+import { ACCOUNT_PROBLEM, backoffMs, CONNECTION_PROBLEM, isAccountProblem, scrubKey, SentencePipeline } from "./retreat-pipeline.ts";
 
 export type BridgeStatus = "starting" | "active" | "error" | "closed";
 
@@ -343,7 +343,14 @@ export class TranslationBridge {
       },
       onError: (_message, accountProblem) => {
         // The details are in the server log; /api/translate/status is public, so only the kind of problem.
-        this.lastError = accountProblem ? TranslationBridge.ACCOUNT_PROBLEM : TranslationBridge.CONNECTION_PROBLEM;
+        // Round 5b (Antigravity R5-4): a later dropped socket doesn't hide an account problem.
+        if (accountProblem) this.lastError = TranslationBridge.ACCOUNT_PROBLEM;
+        else if (this.lastError !== TranslationBridge.ACCOUNT_PROBLEM) this.lastError = TranslationBridge.CONNECTION_PROBLEM;
+      },
+      onHealthy: () => {
+        // A session is back. Clears the connection line on a silent channel too (the Turkish channel
+        // during a Turkish Ders gets no audio to clear it). An account problem clears only with audio.
+        if (this.lastError === TranslationBridge.CONNECTION_PROBLEM) this.lastError = null;
       },
       log: (msg) => console.log(`[TranslationBridge:${this.targetLanguage}] pipeline: ${msg}`),
     });
@@ -362,8 +369,8 @@ export class TranslationBridge {
     }, wait);
   }
 
-  static readonly ACCOUNT_PROBLEM = "Gemini account problem (billing, quota or API key). Details in the server log.";
-  static readonly CONNECTION_PROBLEM = "Gemini connection problem; reconnecting. Details in the server log.";
+  static readonly ACCOUNT_PROBLEM = ACCOUNT_PROBLEM;
+  static readonly CONNECTION_PROBLEM = CONNECTION_PROBLEM;
 
   /** Remember a close reason the organizer should see. Only the kind goes to the (public) status API. */
   private noteCloseReason(code: number, reason: string): void {
