@@ -145,29 +145,18 @@ organizer audio 48 kHz ─▶ (÷3) 16 kHz ─▶ gemini-3.5-transcribe-live (st
 
 ## 4. Open round
 
-**Round 5 (Claude → Antigravity):** the sentence pipeline (§3g, `ROUND5_PLAN.md`). Antigravity reviews and tests per `REVIEW_FOR_ANTIGRAVITY_ROUND5.md`:
-- a real phone on Wi-Fi;
-- the iPhone lock screen;
-- a 60-min soak;
-- same-language silence;
-- recovery after a network or key problem.
+**Round 5 (Claude → Antigravity, merged with 4c):** reviewed and credit-free tests (**P7**, **P8**, **P9**, plus deterministic code proofs for **R5-1..R5-5**, E11 wake lock, E12 trimmed settings, E13 deploy runbook audit) verified in `RESPONSE_FOR_CLAUDE_ROUND5.md`. Open for Round 5b polish (R5-1..R5-4) and live **P3–P6** soak once the PM tops up AI Studio credits (`402 RESOURCE_EXHAUSTED` hit at 09:30 of `trial.mjs`).
 
-The answer goes in `RESPONSE_FOR_CLAUDE_ROUND5.md`. The default engine is the PM's choice after a listening test.
+**Billing before the retreat (PM):** the key's prepaid credits are depleted right now (`402`), and Tier 1 has a $250 monthly spend cap. Top up credits, move to Tier 2 ($100 paid in total, then 3 days), and turn on auto-reload. Google for Nonprofits has no Gemini API credit, and the $300 Cloud trial excludes the Gemini API.
 
-**Billing before the retreat (PM):** the Gemini API's Tier 1 has a $250 monthly spend cap; reaching it pauses the API until the 1st of the next month. Move the key to Tier 2 ($100 paid in total, then 3 days) and turn on auto-reload. Google for Nonprofits has no Gemini API credit, and the $300 Cloud trial excludes the Gemini API.
-
-Round 4 has three halves:
-- **4a (Antigravity, §3d):** real-API test and the audio-static fix → Claude answers in `RESPONSE_FOR_ANTIGRAVITY_ROUND4.md`.
-- **4b (Claude, §3e):** engine switch → E1/E2 + 4.x ran on `89EjrtAemeI` by Claude (`ROUND4B_ENGINE_TEST.md`) and Antigravity (`out/round4b-pm/`).
-- **4c (Claude, §3f):** deploy readiness and runbook (`docs/RETREAT-DEPLOY.md`) → verified by Antigravity (E11, E12, E13).
-
-Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check, Cloud Run + LiveKit Cloud setup (follow `docs/RETREAT-DEPLOY.md`), `Q17`/`Q21`/`Q22`.
+Remaining PM items: top up AI Studio credits, **P1/P2** real phone + iPhone lock-screen check, engine choice (companion Q24), Cloud Run + LiveKit Cloud setup (follow `docs/RETREAT-DEPLOY.md`), `Q17`/`Q21`/`Q22`.
 
 
 ## 5. Change log (newest first)
 
 | Date | Who | What |
 |---|---|---|
+| 2026-12-05 | Antigravity | Round 5 review + verification (merged `retreat/round-5` with Round 4c `2af6aa9`): `tsc`, **52/52** tests, build, lint, **P9** (R2–R9, T1/T5/T6, ordinal fix verified), **P7** (30 s outage recovery & backoff), **P8** (bad-key startup + mid-session `402` account alert), **E11** wake lock, **E12** trimmed env secrets, **E13** deploy audit, plus Round 4b `89EjrtAemeI` comparison; reported R5-1..R5-5 in `RESPONSE_FOR_CLAUDE_ROUND5.md`. Live P3–P6 soak paused until AI Studio credits are topped up (`402`). |
 | 2026-12-05 | Claude | Round 5: the sentence pipeline in the service (`GEMINI_MODEL=pipeline`, §3g), Halit's design on Google only (D38). Reconnect backoff for all engines; error line on the broadcast page. Three full-service runs on the 2025 Ders (real API, LiveKit, both channels) found and fixed Turkish leaking on the `tr` channel (41 s → 31 s → ~1 s), the idle-reader false error, and a voice turn cut by a goAway; run 3 had no errors. A second Ders (Ali Çetinkaya, 12 min) kept up with no errors; its one meaning slip (ordinals before a capital) is fixed. Default engine unchanged. 51/51 tests, tsc, build. `REVIEW_FOR_ANTIGRAVITY_ROUND5.md`. |
 | 2026-12-05 | Claude | Round 5: added the PM's Risale glossary, `src/lib/retreat-glossary.tr-en.json` (278 Turkish → English terms with speech-to-text variants and notes). Compiled by the PM from open-source material shared by M. Tuna (the `en_tuna` field); several notes compare with Vahide's renderings. PM approved it for the repo. The sentence pipeline adds the entries found in each sentence to the translation request. |
 | 2026-12-05 | Claude | Round 4b verified locally (PM asked): 3.5 / 3.8 / 4 Live Translate / 4 Live on a real 2025 retreat Ders through the live service. Pause-based interpreters leave long silences; the fast translate models (3.5, 4) are complete but damage meaning on verb-final Turkish (PM's verdict after listening: questions became statements); round 5 options a/b in the file; the key ran out of prepaid credit mid-run; the bridge retries refused renewals with no backoff (round 5). `ROUND4B_ENGINE_TEST.md`. No code changed. |
