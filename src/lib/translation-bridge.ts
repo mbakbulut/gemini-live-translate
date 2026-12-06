@@ -174,8 +174,8 @@ export class TranslationBridge {
       const stoppedOnPurpose = this.stopping || this.status === "closed";
       // Retreat fix: leave no translator bot in the room and no open Gemini socket behind.
       await this.stop().catch(() => {});
+      if (stoppedOnPurpose) throw new Error("Bridge was stopped while starting"); // status stays "closed"
       this.status = "error";
-      if (stoppedOnPurpose) throw new Error("Bridge was stopped while starting");
       throw error;
     }
   }

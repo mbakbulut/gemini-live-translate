@@ -406,6 +406,16 @@ test("round 5c (Antigravity P5): an English talk is recognised on the English ch
     "Yirmi Birinci Söz'de birinci makamda ikinci pencere.",
     "Evet.",
     "5. El cevap 31.",
+    // Antigravity's round-5c cases: Turkish words that are also English function words.
+    "His ve heves.",
+    "His galip gelir.",
+    "His alemine bakar.",
+    "İnsanda his, heves, akıl...",
+    "A maddesi.",
+    "Not ver.",
+    "He tamam.",
+    "Yapma be.",
+    "Yere in.",
   ]) assert.ok(!looksEnglish(s), s);
 });
 

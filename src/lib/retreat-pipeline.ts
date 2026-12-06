@@ -401,7 +401,8 @@ const TURKISH_WORDS = new Set(
   "ve bir bu şu da de ki ne için ile gibi çok daha mi mı mu mü var yok olan olarak diye ama fakat yani şimdi burada değil biz siz onlar ben sen çünkü işte ey ona onu onun bunu bunun bana sana kendi neden evet hem hep belki sonra kadar".split(" "),
 );
 const ENGLISH_WORDS = new Set(
-  "the and of is are was were to that this it we you he she they with for not but what why how who which from by his have be will would there all a in".split(" "),
+  // Not "his" (Turkish: feeling, common in the Risale), "can" (soul) or "has" (pure).
+  "the and of is are was were to that this it we you he she they with for not but what why how who which from by have be will would there all a in".split(" "),
 );
 
 function wordsOf(text: string): string[] {
@@ -436,9 +437,12 @@ export function looksTurkish(text: string): boolean {
 /**
  * The speaker is speaking English (an English talk on a channel that translates Turkish into English).
  * Stricter than looksTurkish: a wrong "English" here would silence the English channel during a Ders.
+ * At least two English function words (Antigravity, round 5c: one homograph such as "a", "not", "he",
+ * "in" made "Yere in." or "He tamam." look English).
  */
 export function looksEnglish(text: string): boolean {
-  return englishShare(text) >= 0.2 && turkishShare(text) < 0.5;
+  const hits = wordsOf(text).filter((w) => ENGLISH_WORDS.has(w)).length;
+  return hits >= 2 && englishShare(text) >= 0.2 && turkishShare(text) < 0.5;
 }
 
 /**
