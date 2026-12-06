@@ -16,6 +16,16 @@ export * from "./retreat-channels.ts";
  * (an English lecture produces nothing on the English channel). Set ECHO_TARGET_LANGUAGE=true to
  * have it re-speak instead.
  */
+/**
+ * A setting from the environment, trimmed. Values pasted into Google Cloud's Secret Manager often
+ * end with a newline, which would silently break the Gemini key ("API key not valid") or lock the
+ * organizers out ("Incorrect password"). Empty values count as missing.
+ */
+export function envValue(name: string, env: Record<string, string | undefined> = process.env): string | undefined {
+  const v = env[name]?.trim();
+  return v ? v : undefined;
+}
+
 export function echoTargetLanguage(): boolean {
   return process.env.ECHO_TARGET_LANGUAGE === "true";
 }
@@ -133,7 +143,7 @@ export type PasswordCheck = "ok" | "wrong" | "not-configured";
  */
 export function checkBroadcastPassword(
   given: string | null | undefined,
-  expected: string | undefined = process.env.BROADCAST_PASSWORD,
+  expected: string | undefined = envValue("BROADCAST_PASSWORD"),
   production: boolean = process.env.NODE_ENV === "production",
 ): PasswordCheck {
   if (!expected) return production ? "not-configured" : "ok";
@@ -145,7 +155,7 @@ export function checkBroadcastPassword(
 }
 
 export function passwordRequired(
-  expected: string | undefined = process.env.BROADCAST_PASSWORD,
+  expected: string | undefined = envValue("BROADCAST_PASSWORD"),
   production: boolean = process.env.NODE_ENV === "production",
 ): boolean {
   return Boolean(expected) || production;

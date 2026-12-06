@@ -1,0 +1,12 @@
+# What `gcloud run deploy --source .` leaves out of the upload (retreat, round 4c).
+# Keys never leave this machine: they live in Secret Manager (docs/RETREAT-DEPLOY.md).
+.gcloudignore
+.git
+.gitignore
+node_modules
+.next
+.env*
+!.env.example
+*.wav
+*.mp3
+*.tsbuildinfo

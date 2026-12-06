@@ -30,6 +30,7 @@ import {
   RETREAT_LANGS,
   systemInstructionFor,
   echoTargetLanguage,
+  envValue,
 } from "./retreat.ts";
 import { describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
 
@@ -202,10 +203,11 @@ class TranslationSessionManager {
     const session = this.getSession(sessionId);
 
     const config = {
-      geminiApiKey: process.env.GEMINI_API_KEY!,
-      livekitUrl: process.env.LIVEKIT_URL || "ws://localhost:7880",
-      livekitApiKey: process.env.LIVEKIT_API_KEY!,
-      livekitApiSecret: process.env.LIVEKIT_API_SECRET!,
+      // Trimmed (round 4c): pasted secrets often end with a newline.
+      geminiApiKey: envValue("GEMINI_API_KEY")!,
+      livekitUrl: envValue("LIVEKIT_URL") || "ws://localhost:7880",
+      livekitApiKey: envValue("LIVEKIT_API_KEY")!,
+      livekitApiSecret: envValue("LIVEKIT_API_SECRET")!,
       // Retreat: the Risale instructions for the target language, unless the session set its own.
       systemInstruction: session?.systemInstruction ?? systemInstructionFor(targetLanguage),
       echoTargetLanguage: echoTargetLanguage(),

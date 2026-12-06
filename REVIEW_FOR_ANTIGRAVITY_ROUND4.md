@@ -58,11 +58,21 @@ The PM asked for this round so both models can be compared **in our service** an
 | E7 | 3.8: 30-min soak. | goAway → resume works with the sliding window; no drift into chatting; usage tokens for cost. |
 | E8 | `GEMINI_SILENCE_MS=500` and `1000` on the E2 clip. | Which is better for a Ders? |
 | E9 | Recording trial (companion repo): `--model gemini-3.5-live-translate-preview,gemini-3.8-live` on the same excerpt. | Both outputs written; `typicalDelaySeconds` roughly matches what you hear. |
-| E10 | Regressions | T1–T7, B1–B9, R1–R10 still pass (with the default engine); `npm test` 28/28, tsc, build. |
+| E10 | Regressions | T1–T7, B1–B9, R1–R10 still pass (with the default engine); `npm test` 29/29, tsc, build. |
 
-If Halit shares his clip and Risale profile (Q17), use his clip for E1/E2 so the scores are comparable with his table.
+**Clip for E1/E2 (PM, 2026-12-05):** https://www.youtube.com/watch?v=89EjrtAemeI, a Ders from last year that the PM calls "one of the difficult ones". Download the audio locally (`yt-dlp -x --audio-format mp3`), keep it out of the repo, and use the same 10-minute excerpt for both models (the companion trial's `--model a,b` does that in one run). If Halit also shares his clip and Risale profile (Q17), run that too so the scores can be compared with his table.
 
-## C. Response
+## C. Round 4c (added while you were out of tokens; `RETREAT.md` §3f)
+
+Engine-independent, so it doesn't change E1–E10. Diff: the commit after `339e066`.
+
+| # | Check | Pass when |
+|---|---|---|
+| E11 | Guest page waiting (no organizer), then the organizer starts, then ends. Chrome DevTools → Console: `navigator.wakeLock` events, or simply watch the phone screen. | No wake lock while waiting (the screen sleeps as usual); held while the organizer broadcasts; released when they end. Reconnects still work. |
+| E12 | `.env.local` with a trailing space or newline after `GEMINI_API_KEY` / `BROADCAST_PASSWORD`. | Gemini starts and the password is accepted. |
+| E13 | Read `docs/RETREAT-DEPLOY.md`. If you can reach the PM's Google Cloud project, do a dry run of §2–§4. | Commands and flags are right for current `gcloud`; anything wrong or missing is noted. Don't deploy anything the PM hasn't asked for. |
+
+## D. Response
 
 `RESPONSE_FOR_CLAUDE_ROUND4.md`:
 - results and findings with file:line;

@@ -163,14 +163,21 @@ function ListenerView({
   useEffect(() => writeStorage("watch_captions_only", captionsOnly ? "1" : "0"), [captionsOnly]);
 
   // Keep the phone's screen on while listening (where the browser allows it).
+  // Round 4c: only while the organizer is broadcasting. The retreat app keeps this page alive in the
+  // background all day, so holding the lock while merely waiting kept guests' screens from ever sleeping.
   useEffect(() => {
+    if (!organizerPresent) return;
     if (!("wakeLock" in navigator)) return;
     let lock: { release: () => Promise<void> } | null = null;
+    let released = false;
     const request = async () => {
       try {
-        lock = await (navigator as unknown as {
+        const next = await (navigator as unknown as {
           wakeLock: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> };
         }).wakeLock.request("screen");
+        // The broadcast may have ended while the request was pending: let go at once.
+        if (released) next.release().catch(() => {});
+        else lock = next;
       } catch {
         // Not allowed here (e.g. inside an app frame); listening still works.
       }
@@ -179,10 +186,11 @@ function ListenerView({
     const onVisible = () => document.visibilityState === "visible" && request();
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      released = true;
       document.removeEventListener("visibilitychange", onVisible);
       lock?.release().catch(() => {});
     };
-  }, []);
+  }, [organizerPresent]);
 
   // Is the organizer in the room, and are they sending audio?
   useEffect(() => {
