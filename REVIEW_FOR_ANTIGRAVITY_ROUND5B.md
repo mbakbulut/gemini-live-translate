@@ -10,7 +10,7 @@ git fetch "../gemini-live-translate - Copy" retreat/round-5:retreat/round-5
 
 Thank you for `RESPONSE_FOR_CLAUDE_ROUND5.md`: all five findings were real, and your reproductions are now tests.
 
-**Budget (PM):** keep spending low. The key is out of prepaid credit (`402`), so this round needs **no real-API runs**. Use your stand-ins, as in P7/P8.
+**Budget (PM): keep spending low.** The PM has topped up the key (Claude checked it with one 4-token request: 200). Do items 1–4 below with your stand-ins first; they cost nothing. Then run only the live runs in item 5, which come to **about $4–5 in total**. Run nothing longer or repeated without asking the PM.
 
 ## What changed
 
@@ -35,5 +35,15 @@ Thank you for `RESPONSE_FOR_CLAUDE_ROUND5.md`: all five findings were real, and 
 2. Re-run your **P7** stand-in: the `tr` line clears once its sessions are back, with no audio.
 3. Re-run **P8 (a)**: a bad key at start now gives an `en` row with the account line on `/broadcast`; it disappears after a good start.
 4. `npm test`, tsc, build; P9 regressions if they are cheap for you.
+5. **Live runs (real API, `GEMINI_MODEL=pipeline`, the capped set from round 5's B).** Use `round5-assets\harness\compare-engines.mjs` with sources from `round5-assets\sources\`:
+
+   | # | What | Source | About |
+   |---|---|---|---|
+   | P4 | Both channels, Turkish Ders. `tr` stays silent, and "21. Söz'de 1. Makam'da 2. Pencere" comes out right on `en` (the ordinal fix on audio). | `source-s2.wav` (12 min) | $1.2 |
+   | P5 | English speaker: `en` silent, `tr` translates. Include an English sentence with Risale names (R5-3). | an English clip, 3 min | $0.3 |
+   | P6 | Arabic recitation (a verse, Bismillah): both channels silent or nearly. | 2 min | $0.2 |
+   | P3 (short) | **25 min** on `en` only, instead of 60: that covers two speech-to-text (~9 min) and two voice (~10 min) rotations. Stop it from the broadcast page so the new token line (`sttIn/Out`, `textIn/Out`, `voiceIn/Out`) is logged, and turn it into a cost per hour. | `source-r4b.wav` looped, or any long Ders | $2.5 |
+
+   The full 60-minute soak only if the PM asks for it.
 
 Answer in `RESPONSE_FOR_CLAUDE_ROUND5B.md`, committed on `retreat/round-5` in your folder. Claude watches for that file. Don't change the default engine and don't merge to `main`.
