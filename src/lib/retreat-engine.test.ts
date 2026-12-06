@@ -139,3 +139,27 @@ test("describeEngine is a short line for logs and the broadcast page", () => {
     "gemini-3.8-live (interpret, Charon, 700 ms pause)"
   );
 });
+
+test("round 5: GEMINI_MODEL=pipeline selects the sentence pipeline, with optional model overrides", () => {
+  const plain = engineConfig({ GEMINI_MODEL: "pipeline" });
+  assert.equal(plain.mode, "pipeline");
+  assert.equal(plain.model, "pipeline");
+  assert.deepEqual(plain.pipeline, {});
+  assert.deepEqual(plain.warnings, []);
+  assert.equal(describeEngine(plain), "sentence pipeline (Charon)");
+
+  const custom = engineConfig({
+    GEMINI_MODEL: "pipeline",
+    GEMINI_VOICE: "Puck",
+    PIPELINE_TEXT_MODEL: "models/gemini-3.8-flash",
+    PIPELINE_VOICE_MODEL: "not a model!",
+  });
+  assert.deepEqual(custom.pipeline, { text: "gemini-3.8-flash" });
+  assert.equal(custom.voiceName, "Puck");
+  assert.equal(custom.warnings.length, 1);
+  assert.match(custom.warnings[0], /PIPELINE_VOICE_MODEL/);
+  assert.equal(describeEngine(custom), "sentence pipeline (Puck; gemini-3.8-flash)");
+
+  assert.equal(modeForModel("pipeline"), "pipeline");
+  assert.equal(engineConfig({ GEMINI_MODEL: "gemini-3.8-live", PIPELINE_TEXT_MODEL: "x-y" }).pipeline, undefined);
+});

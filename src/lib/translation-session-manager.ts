@@ -40,6 +40,8 @@ export interface TranslationInfo {
   subscriberCount: number;
   /** Round 4: which Gemini model serves this language, e.g. "gemini-3.8-live (interpret, …)". */
   engine: string;
+  /** Round 5: the last Gemini error worth showing the organizer (billing, quota, key, dropped session). */
+  error?: string;
 }
 
 export interface SessionInfo {
@@ -262,6 +264,7 @@ class TranslationSessionManager {
         status: bridge.status,
         subscriberCount: bridge.subscriberCount,
         engine: describeEngine(bridge.engine),
+        ...(bridge.lastError ? { error: bridge.lastError } : {}),
       });
     }
     return result;

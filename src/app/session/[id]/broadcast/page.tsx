@@ -35,6 +35,8 @@ interface TranslationInfo {
   subscriberCount: number;
   /** Retreat round 4: the Gemini model serving this language. */
   engine?: string;
+  /** Retreat round 5: a Gemini problem the organizer should know about (billing, quota, connection). */
+  error?: string;
 }
 
 function BroadcastControls({
@@ -682,6 +684,11 @@ function BroadcastControls({
                   {t.engine && (
                     <span className="lang-meta" style={{ marginLeft: 8 }}>
                       {t.engine}
+                    </span>
+                  )}
+                  {t.error && (
+                    <span className="lang-meta" role="alert" style={{ marginLeft: 8, color: "var(--error)" }}>
+                      {t.error}
                     </span>
                   )}
                 </div>

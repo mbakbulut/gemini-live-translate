@@ -12,6 +12,11 @@
  *   Slower to start, but it may be more accurate on long Risale sentences. `NO_INTERRUPTION` keeps
  *   the speaker's next sentence from cutting off the interpretation of the previous one.
  *
+ * - **pipeline** (round 5, D38): `GEMINI_MODEL=pipeline`. Not one model but the sentence pipeline in
+ *   retreat-pipeline.ts (speech-to-text → whole sentences → text translation with the Risale glossary →
+ *   a Live session that reads the translation aloud). Models: PIPELINE_STT_MODEL, PIPELINE_TEXT_MODEL,
+ *   PIPELINE_VOICE_MODEL (defaults in retreat-pipeline.ts); the voice is GEMINI_VOICE.
+ *
  * Which one is used for the retreat is the PM's decision after the real-speech test (companion
  * PROJECT_LOG Q24). Chosen with `GEMINI_MODEL`; any model id containing "live-translate" is the
  * translate kind, anything else the interpret kind.
@@ -21,7 +26,17 @@
  * No Next/LiveKit imports, so it can be unit-tested with `node --test`.
  */
 
-export type EngineMode = "translate" | "interpret";
+export type EngineMode = "translate" | "interpret" | "pipeline";
+
+/** GEMINI_MODEL value that selects the sentence pipeline (round 5). */
+export const PIPELINE = "pipeline";
+
+/** Pipeline mode only: the three models (unset = the defaults in retreat-pipeline.ts). */
+export interface PipelineModels {
+  stt?: string;
+  text?: string;
+  voice?: string;
+}
 
 export const DEFAULT_MODEL = "gemini-3.5-live-translate-preview";
 export const DEFAULT_VOICE = "Charon";
@@ -40,17 +55,20 @@ export interface EngineConfig {
   silenceDurationMs: number;
   /** Interpret mode only: END_SENSITIVITY_LOW ends speech less often (fewer, longer stretches). */
   endSensitivity?: "END_SENSITIVITY_LOW" | "END_SENSITIVITY_HIGH";
+  /** Pipeline mode only. */
+  pipeline?: PipelineModels;
   /** Settings that were ignored because they were invalid (logged at start-up). */
   warnings: string[];
 }
 
 export function modeForModel(model: string): EngineMode {
+  if (model === PIPELINE) return "pipeline";
   return model.includes("live-translate") ? "translate" : "interpret";
 }
 
 type Env = Record<string, string | undefined>;
 
-/** Reads GEMINI_MODEL, GEMINI_VOICE, GEMINI_SILENCE_MS, GEMINI_END_SENSITIVITY. */
+/** Reads GEMINI_MODEL, GEMINI_VOICE, GEMINI_SILENCE_MS, GEMINI_END_SENSITIVITY, PIPELINE_*_MODEL. */
 export function engineConfig(env: Env = process.env): EngineConfig {
   const warnings: string[] = [];
 
@@ -88,7 +106,20 @@ export function engineConfig(env: Env = process.env): EngineConfig {
   else if (rawEnd === "high") endSensitivity = "END_SENSITIVITY_HIGH";
   else if (rawEnd) warnings.push(`GEMINI_END_SENSITIVITY "${rawEnd}" must be low or high; using Google's default`);
 
-  return { model, mode: modeForModel(model), voiceName, silenceDurationMs, endSensitivity, warnings };
+  const mode = modeForModel(model);
+  let pipeline: PipelineModels | undefined;
+  if (mode === "pipeline") {
+    pipeline = {};
+    const vars = [["stt", "PIPELINE_STT_MODEL"], ["text", "PIPELINE_TEXT_MODEL"], ["voice", "PIPELINE_VOICE_MODEL"]] as const;
+    for (const [key, name] of vars) {
+      const v = (env[name] || "").trim().replace(/^models\//, "");
+      if (!v) continue;
+      if (MODEL_ID.test(v)) pipeline[key] = v;
+      else warnings.push(`${name} "${v}" is not a model id; using the default`);
+    }
+  }
+
+  return { model, mode, voiceName, silenceDurationMs, endSensitivity, ...(pipeline ? { pipeline } : {}), warnings };
 }
 
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", tr: "Turkish" };
@@ -179,5 +210,10 @@ export function buildGeminiSetup(opts: SetupOptions): { setup: Record<string, un
 /** One line for logs and the broadcast page, e.g. "gemini-3.8-live (interpret, Charon, 700 ms pause)". */
 export function describeEngine(engine: EngineConfig): string {
   if (engine.mode === "translate") return `${engine.model} (translate)`;
+  if (engine.mode === "pipeline") {
+    const p = engine.pipeline ?? {};
+    const models = [p.stt, p.text, p.voice].filter(Boolean);
+    return `sentence pipeline (${engine.voiceName}${models.length ? `; ${models.join(", ")}` : ""})`;
+  }
   return `${engine.model} (interpret, ${engine.voiceName}, ${engine.silenceDurationMs} ms pause)`;
 }

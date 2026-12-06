@@ -42,6 +42,7 @@ import {
 import WebSocket from "ws";
 import { buildGeminiSetup, describeEngine, engineConfig, type EngineConfig } from "./retreat-engine.ts";
 import { decodePcm16 } from "./retreat.ts";
+import { backoffMs, isAccountProblem, scrubKey, SentencePipeline } from "./retreat-pipeline.ts";
 
 export type BridgeStatus = "starting" | "active" | "error" | "closed";
 
@@ -66,6 +67,13 @@ export class TranslationBridge {
   public status: BridgeStatus = "starting";
   public subscriberCount: number = 0;
   public onStop?: () => void;
+  /** Round 5: the last Gemini error worth showing on the broadcast page (billing, quota, key…). */
+  public lastError: string | null = null;
+  // Round 5: one reconnect at a time, with backoff (round 4b saw 313 reconnects in 90 s when the key ran out of credit).
+  private reconnectAttempt: number = 0;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  // Round 5: GEMINI_MODEL=pipeline runs the sentence pipeline instead of one Live session.
+  private pipeline: SentencePipeline | null = null;
 
   // Gemini Live API config
   private readonly geminiApiKey: string;
@@ -142,8 +150,9 @@ export class TranslationBridge {
       await this.joinLiveKitRoom();
       abortIfStopped();
 
-      // 2. Connect to Gemini Live API
-      await this.connectGemini();
+      // 2. Connect to Gemini Live API (round 5: or start the sentence pipeline)
+      if (this.engine.mode === "pipeline") await this.startPipeline();
+      else await this.connectGemini();
       abortIfStopped();
 
       // 3. Subscribe to organizer's audio and wire up the pipeline
@@ -192,6 +201,15 @@ export class TranslationBridge {
       d.ws.close();
     }
     this.drainingSockets.clear();
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.pipeline) {
+      await this.pipeline.stop().catch(() => {});
+      this.pipeline = null;
+    }
 
     if (this.geminiWs) {
       this.geminiWs.close();
@@ -296,6 +314,66 @@ export class TranslationBridge {
     );
   }
 
+  /**
+   * Round 5: the sentence pipeline (retreat-pipeline.ts) in place of one Live session. Its audio goes out
+   * through the same publishTranslatedAudio path (decodePcm16), and each spoken passage is one caption.
+   */
+  private async startPipeline(): Promise<void> {
+    const p = this.engine.pipeline ?? {};
+    const pipeline = new SentencePipeline({
+      apiKey: this.geminiApiKey,
+      targetLanguage: this.targetLanguage,
+      systemInstruction: this.systemInstruction,
+      sttModel: p.stt,
+      textModel: p.text,
+      voiceModel: p.voice,
+      voiceName: this.engine.voiceName,
+      wsUrl: process.env.GEMINI_WS_URL || undefined,
+      restUrl: process.env.GEMINI_REST_URL || undefined,
+      onAudio: (b64) => {
+        this.lastError = null;
+        this.framesReceivedFromGemini++;
+        this.queueAudioFrame(b64);
+      },
+      onCaption: (text) => {
+        this.publishTranscriptionText(text, false);
+        this.transcriptionSegmentId++;
+        this.segmentHasText = false;
+        this.segmentFinalSent = false;
+      },
+      onError: (_message, accountProblem) => {
+        // The details are in the server log; /api/translate/status is public, so only the kind of problem.
+        this.lastError = accountProblem ? TranslationBridge.ACCOUNT_PROBLEM : TranslationBridge.CONNECTION_PROBLEM;
+      },
+      log: (msg) => console.log(`[TranslationBridge:${this.targetLanguage}] pipeline: ${msg}`),
+    });
+    this.pipeline = pipeline;
+    await pipeline.start();
+  }
+
+  /** One pending reconnect at a time, 1 s → 30 s; the attempt count resets when a session is up. */
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.isReconnecting || this.status !== "active") return;
+    const wait = backoffMs(this.reconnectAttempt++);
+    console.log(`[TranslationBridge:${this.targetLanguage}] Reconnecting Gemini in ${wait / 1000} s (attempt ${this.reconnectAttempt})`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.reconnectGemini().catch(() => {});
+    }, wait);
+  }
+
+  static readonly ACCOUNT_PROBLEM = "Gemini account problem (billing, quota or API key). Details in the server log.";
+  static readonly CONNECTION_PROBLEM = "Gemini connection problem; reconnecting. Details in the server log.";
+
+  /** Remember a close reason the organizer should see. Only the kind goes to the (public) status API. */
+  private noteCloseReason(code: number, reason: string): void {
+    if (code === 1000) return;
+    const text = scrubKey(`${code} ${reason}`.trim());
+    console.warn(`[TranslationBridge:${this.targetLanguage}] Gemini closed: ${text}`);
+    if (isAccountProblem(text)) this.lastError = TranslationBridge.ACCOUNT_PROBLEM;
+    else if (this.lastError !== TranslationBridge.ACCOUNT_PROBLEM) this.lastError = TranslationBridge.CONNECTION_PROBLEM;
+  }
+
   /** GEMINI_WS_URL lets tests point the bridge at a local stand-in for the Live API. */
   private geminiUrl(): string {
     const base =
@@ -355,15 +433,13 @@ export class TranslationBridge {
           `[TranslationBridge:${this.targetLanguage}] Gemini WebSocket closed`,
           { code, reason: reasonStr }
         );
+        this.noteCloseReason(code, reasonStr);
         if (!this.geminiSetupComplete) {
           reject(new Error(`Gemini WebSocket closed before setup: code=${code} reason=${reasonStr}`));
         } else if (this.status === "active") {
-          // Auto-reconnect on GoAway or unexpected closure
-          console.log(
-            `[TranslationBridge:${this.targetLanguage}] Reconnecting Gemini WebSocket...`
-          );
+          // Auto-reconnect on unexpected closure (round 5: through the one backoff scheduler)
           this.geminiSetupComplete = false;
-          this.reconnectGemini();
+          this.scheduleReconnect();
         }
       });
 
@@ -422,6 +498,8 @@ export class TranslationBridge {
               );
               nextSetupComplete = true;
               this.geminiSetupComplete = true;
+              this.reconnectAttempt = 0;
+              this.lastError = null;
 
               const oldWs = this.geminiWs;
               this.geminiWs = nextWs;
@@ -474,21 +552,14 @@ export class TranslationBridge {
           { code, reason: reasonStr }
         );
 
+        this.noteCloseReason(code, reasonStr);
         if (this.geminiWs === nextWs) {
           this.geminiSetupComplete = false;
-          if (this.status === "active") {
-            setTimeout(() => {
-              this.reconnectGemini();
-            }, 1000);
-          }
         } else {
+          // Closed before its setup completed: this reconnect attempt failed.
           this.isReconnecting = false;
-          if (this.status === "active") {
-            setTimeout(() => {
-              this.reconnectGemini();
-            }, 2000);
-          }
         }
+        this.scheduleReconnect();
       });
     } catch (error) {
       console.error(
@@ -496,11 +567,7 @@ export class TranslationBridge {
         error
       );
       this.isReconnecting = false;
-      if (this.status === "active") {
-        setTimeout(() => {
-          this.reconnectGemini();
-        }, 5000);
-      }
+      this.scheduleReconnect();
     }
   }
 
@@ -823,6 +890,10 @@ export class TranslationBridge {
   }
 
   private sendAudioToGemini(frame: AudioFrame): void {
+    if (this.pipeline) {
+      this.pipeline.pushAudio(frame.data);
+      return;
+    }
     if (
       !this.geminiWs ||
       this.geminiWs.readyState !== WebSocket.OPEN ||

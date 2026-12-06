@@ -21,6 +21,7 @@ Guests reach it from the retreat app's **Live Translation** tab, which embeds `h
 | D33 | Speaker-like AI voice is fine; **no recordings**; Ders 1 / Ders 2 first, Mutala'a nice to have; ladies' channel to confirm. |
 | D34 | Engine = **Gemini 3.5 Live Translate, both directions** (TR→EN and EN→TR). |
 | D35 | This work stays separate from the 2025 author's repo; the Risale glossary is credited to the 2025 work. |
+| D38 (2026-12-05, to log in the companion) | Engine: a **sentence pipeline** in our service, reusing the design of Halit's 2025 translator ([vesvis/RealtimeTranslator](https://github.com/vesvis/RealtimeTranslator)), not his server; **Google only** (one key). The default engine stays 3.5 Live Translate until the PM decides after listening. The PM invites Halit as a contributor. |
 | D28 / D29 | "Main Hall / Ana Salon", never "ballroom". Labels follow the app language (`?lang=`). |
 
 Open questions (ask the PM there, don't guess): which sessions get English → Turkish (Q22), and whether the ladies' side needs its own channel (Q21).
@@ -102,11 +103,49 @@ Real model `gemini-3.5-live-translate-preview` verified TR→EN (62.6 s Ders) an
 
 **Not verified:** anything with real Gemini (no key in the cloud session; Google's docs site is also blocked here, so model behaviour comes from the SDK types and Google's search snippets, not the docs). Open questions for the real test are in `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` §B.
 
+## 3f. Round 5 (Claude): the sentence pipeline (`GEMINI_MODEL=pipeline`)
+
+**Why:** in round 4b (`ROUND4B_ENGINE_TEST.md`) the simultaneous models turned the Ders's questions into statements, and the pause-based interpreters skipped most of a read passage. Halit's 2025 translator ([vesvis/RealtimeTranslator](https://github.com/vesvis/RealtimeTranslator)) waits for whole sentences, and his comparison scored it 9/10 against 5.5/10 for 3.5 Live Translate. The PM chose that design in our service, on Google only (D38). Prototype runs on the same 11-minute Ders: the opening question and the other meaning-critical sentences came out right; English starts ~7 s after each Turkish sentence ends (median).
+
+```
+organizer audio 48 kHz ─▶ (÷3) 16 kHz ─▶ gemini-3.5-transcribe-live (streaming, punctuated)
+  ─▶ SentenceCutter: . ? ! once the next words start or the block ends; a pause of 2.5 s flushes; a run-on is cut at a comma after 20 s
+  ─▶ gemini-3.5-flash (thinking "minimal"): translator preamble + the Risale instruction + previous 3 pairs + glossary entries found in the sentence
+  ─▶ one Live session (gemini-3.1-flash-live-preview, voice Charon) as a reader: reads each batch word for word
+  ─▶ the bridge's publishTranslatedAudio (decodePcm16) + one caption per spoken batch
+```
+
+| What | Where |
+|---|---|
+| `GEMINI_MODEL=pipeline` selects it; `PIPELINE_STT_MODEL`, `PIPELINE_TEXT_MODEL`, `PIPELINE_VOICE_MODEL` override the models (bad ids → default + warning); voice = `GEMINI_VOICE`. Broadcast page shows `sentence pipeline (Charon)`. The default engine is unchanged. | `retreat-engine.ts` |
+| The pipeline: sentence cutter (carries a block's unfinished tail into the next block; never sends text twice when the final rewords the interim; timing fix: a tail is timed from the last sentence, not the block start), glossary lookup (whole words, suffixes on terms of 5+ letters, speech-to-text variants), translate request, `<skip>` for Arabic recitation and the channel's own language, markdown stripped before speaking, reader-voice session. TR→EN uses the glossary; EN→TR (the `tr` channel) uses the same pipeline without it. No Next/LiveKit imports. | `retreat-pipeline.ts` (new) |
+| Sessions: speech-to-text and voice resume with their handles on goAway (the voice finishes its turn first; Google closes a session with 1008 if the client keeps using it after goAway). Voice context capped (`triggerTokens` 4000 → 1000): without it each turn re-read the whole history (819k input tokens in 11 min; 253k with the cap). A batch that was not spoken when a voice session dropped is read on the next one, unless it is over a minute old. | `retreat-pipeline.ts` |
+| **Reconnect fix (found in 4b):** one reconnect at a time, backoff 1 s → 30 s, reset when a session is up (4b saw 313 reconnects in 90 s when the key ran out of credit). The same backoff in the pipeline's sessions. | `translation-bridge.ts`, `retreat-pipeline.ts` |
+| **Errors on the broadcast page:** a short line next to the language, "Gemini account problem (billing, quota or API key)" or "Gemini connection problem; reconnecting". The details stay in the server log, because `/api/translate/status` is public. Keys are scrubbed from logs. A failed translation is never spoken. | `translation-bridge.ts`, `translation-session-manager.ts`, `broadcast/page.tsx` |
+| **Fixes from the full-service runs** (real API, LiveKit, both channels):<br>• **Same language stays silent.** The `tr` channel spoke Turkish fragments during the Turkish Ders (40.7 s in run 1, 31 s in run 2). Turkish speech no longer reaches the text model (`turkishShare` ≥ 0.5). A short piece with nothing to tell by ("5.", "El cevap 31.") goes with the speaker's last language. An output that repeats the input (`isEcho`) is not spoken.<br>• **Turkish ordinals** ("24. mektubun 2. zeylin", and in Turkish speech also "21. Söz'de 1. Makam'da") no longer end a sentence; sample 2 had turned "21. Söz" into "the First Word".<br>• **Idle reader:** Google closes a reader that had nothing to read (1008 "client inactivity"). This is logged only; the next passage opens a new session.<br>• **Voice goAway:** each turn is at most ~30 s of speech (450 chars), and between turns the switch is immediate. A long turn had outlived the 50 s goAway notice.<br>• The pipeline logs its counters and token use when it stops, for cost checks. | `retreat-pipeline.ts` |
+| Glossary: `retreat-glossary.tr-en.json`, the PM's (278 terms, from M. Tuna's open-source material). | `src/lib/` |
+| Tests: cutter (9), glossary, request, cleanup, backoff/scrub, downsampling, and two end-to-end runs against a local stand-in for Gemini (speech-to-text + text + voice): sentences → glossary in the request → reader → audio + captions; a 403 is reported as an account problem and nothing is spoken; the `tr` channel stays silent for Turkish speech and survives an idle close. Ordinals, same-language detection. Engine: `GEMINI_MODEL=pipeline`. 51/51 in total. | `retreat-pipeline.test.ts` (new), `retreat-engine.test.ts` |
+
+**Credit:** the design is Halit's (RealtimeTranslator); the glossary is the PM's, from M. Tuna's material. The code is new (D35 still holds: no code copied from the 2025 repo).
+
 ## 4. Open round
+
+**Round 5 (Claude → Antigravity):** the sentence pipeline (§3f, `ROUND5_PLAN.md`). Antigravity reviews and tests per `REVIEW_FOR_ANTIGRAVITY_ROUND5.md`:
+- a real phone on Wi-Fi;
+- the iPhone lock screen;
+- a 60-min soak;
+- same-language silence;
+- recovery after a network or key problem.
+
+The answer goes in `RESPONSE_FOR_CLAUDE_ROUND5.md`. The default engine is the PM's choice after a listening test.
+
+**Billing before the retreat (PM):** the Gemini API's Tier 1 has a $250 monthly spend cap; reaching it pauses the API until the 1st of the next month. Move the key to Tier 2 ($100 paid in total, then 3 days) and turn on auto-reload. Google for Nonprofits has no Gemini API credit, and the $300 Cloud trial excludes the Gemini API.
 
 Round 4 has two halves, written the same morning:
 - **4a (Antigravity, §3d):** real-API test and the audio-static fix → Claude answers in `RESPONSE_FOR_ANTIGRAVITY_ROUND4.md`.
 - **4b (Claude, §3e):** engine switch → Antigravity verifies per `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (Antigravity is out of tokens until 4 pm on 2026-12-05).
+  - E1/E2 (plus the 4.x models) were run by Claude locally at the PM's request: `ROUND4B_ENGINE_TEST.md`.
+  - Still open from that list: E4–E7 soak and edge cases, E10 regressions. They need prepaid credit on the key again.
 
 Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check, Cloud Run + LiveKit Cloud setup, `Q17`/`Q21`/`Q22`.
 
@@ -115,6 +154,9 @@ Remaining PM items: the engine choice (companion Q24), iPhone lock-screen check,
 
 | Date | Who | What |
 |---|---|---|
+| 2026-12-05 | Claude | Round 5: the sentence pipeline in the service (`GEMINI_MODEL=pipeline`, §3f), Halit's design on Google only (D38). Reconnect backoff for all engines; error line on the broadcast page. Three full-service runs on the 2025 Ders (real API, LiveKit, both channels) found and fixed Turkish leaking on the `tr` channel (41 s → 31 s → ~1 s), the idle-reader false error, and a voice turn cut by a goAway; run 3 had no errors. A second Ders (Ali Çetinkaya, 12 min) kept up with no errors; its one meaning slip (ordinals before a capital) is fixed. Default engine unchanged. 51/51 tests, tsc, build. `REVIEW_FOR_ANTIGRAVITY_ROUND5.md`. |
+| 2026-12-05 | Claude | Round 5: added the PM's Risale glossary, `src/lib/retreat-glossary.tr-en.json` (278 Turkish → English terms with speech-to-text variants and notes). Compiled by the PM from open-source material shared by M. Tuna (the `en_tuna` field); several notes compare with Vahide's renderings. PM approved it for the repo. The sentence pipeline adds the entries found in each sentence to the translation request. |
+| 2026-12-05 | Claude | Round 4b verified locally (PM asked): 3.5 / 3.8 / 4 Live Translate / 4 Live on a real 2025 retreat Ders through the live service. Pause-based interpreters leave long silences; the fast translate models (3.5, 4) are complete but damage meaning on verb-final Turkish (PM's verdict after listening: questions became statements); round 5 options a/b in the file; the key ran out of prepaid credit mid-run; the bridge retries refused renewals with no backoff (round 5). `ROUND4B_ENGINE_TEST.md`. No code changed. |
 | 2026-12-05 | Claude | Round 4b: engine switch (`GEMINI_MODEL`; interpreter setup for general Live models such as `gemini-3.8-live`), engine shown on the broadcast page, 27/27 tests, `REVIEW_FOR_ANTIGRAVITY_ROUND4.md` (§3e). |
 | 2026-12-05 | Antigravity | Round 4: real Gemini 3.5 Live Translate E2E (TR→EN, EN→TR) with the PM's key; fixed P0 pooled-Buffer audio static (`decodePcm16`, R4-1); same-language silence wording (R4-2); 18/18 tests; `REVIEW_FOR_CLAUDE_ROUND4.md`. |
 | 2026-11-29 | Claude | Naming (PM, D37): the coding agent is **Antigravity**; "Gemini" means only Google's model / Live API. Updated `AGENTS.md`, `GEMINI.md`, this file. New review files: `REVIEW_FOR_ANTIGRAVITY_ROUND<N>.md`. |
