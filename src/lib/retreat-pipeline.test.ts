@@ -14,6 +14,7 @@ import {
   glossaryFor,
   isAccountProblem,
   isEcho,
+  looksEnglish,
   looksTurkish,
   normalizeTurkish,
   parseTranslation,
@@ -389,6 +390,23 @@ test("round 5b (Antigravity R5-3): an English talk full of Risale names and term
   assert.ok(looksTurkish("Burada yalnız şu kadar deriz ki Cenab-ı Hak bize gayet yakındır."));
   assert.ok(looksTurkish("Beşinci."));
   assert.ok(looksTurkish("Bu Söz'de Bediüzzaman şunu söyler."));
+});
+
+test("round 5c (Antigravity P5): an English talk is recognised on the English channel; Turkish output is caught", () => {
+  // P5 spoke these on the English channel during an English talk.
+  assert.ok(looksEnglish("In Sözler, Bediüzzaman Said Nursî explains şefkat and ihlâs."));
+  assert.ok(looksEnglish("The word Bismillah is the start of all good things."));
+  assert.ok(looksTurkish("Ey insan, ona bak."), "a Turkish line as the English output is not spoken");
+  assert.ok(looksTurkish("Evet, bu kelime öyle mübarek bir definedir ki, senin nihayetsiz aczin ve fakrın, seni nihayetsiz bir kudrete ve rahmete bağlar."));
+  assert.ok(!looksTurkish("O man, look at it."));
+  // A Turkish Ders must never look English: that would silence the English channel.
+  for (const s of [
+    "Can sıkıntısı insanın kalbine ağır gelir.",
+    "Burada yalnız şu kadar deriz ki Cenab-ı Hak bize gayet yakındır.",
+    "Yirmi Birinci Söz'de birinci makamda ikinci pencere.",
+    "Evet.",
+    "5. El cevap 31.",
+  ]) assert.ok(!looksEnglish(s), s);
 });
 
 test("splitSentences: a Turkish ordinal is not a sentence end", () => {

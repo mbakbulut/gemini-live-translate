@@ -398,14 +398,16 @@ export function parseTranslation(response: unknown): string {
 // Round 5b (Antigravity R5-3): no words that are also English ("her", "o", "on", "at"), and no â/î/û,
 // which English Risale texts keep in names and terms (Nursî, ihlâs, Kur'ân).
 const TURKISH_WORDS = new Set(
-  "ve bir bu şu da de ki ne için ile gibi çok daha mi mı mu mü var yok olan olarak diye ama fakat yani şimdi burada değil biz siz onlar ben sen çünkü işte".split(" "),
+  "ve bir bu şu da de ki ne için ile gibi çok daha mi mı mu mü var yok olan olarak diye ama fakat yani şimdi burada değil biz siz onlar ben sen çünkü işte ey ona onu onun bunu bunun bana sana kendi neden evet hem hep belki sonra kadar".split(" "),
 );
 const ENGLISH_WORDS = new Set(
-  "the and of is are was were to that this it we you he she they with for not but what why how who which from by his has have be will would can there all a in".split(" "),
+  "the and of is are was were to that this it we you he she they with for not but what why how who which from by his have be will would there all a in".split(" "),
 );
 
 function wordsOf(text: string): string[] {
-  return text.toLocaleLowerCase("tr").match(/[\p{L}']+/gu) ?? [];
+  // Round 5c: not Turkish lower-casing, which turns "In", "It", "Is" into "ın", "ıt", "ıs" (counted as
+  // Turkish, and missed as English). Only the Turkish capital İ is mapped by hand.
+  return text.replace(/İ/g, "i").toLowerCase().match(/[\p{L}']+/gu) ?? [];
 }
 
 /** Share of words that are clearly Turkish (Turkish letters or common Turkish words); 0..1. */
@@ -429,6 +431,14 @@ export function englishShare(text: string): number {
  */
 export function looksTurkish(text: string): boolean {
   return turkishShare(text) >= 0.5 && englishShare(text) < 0.15;
+}
+
+/**
+ * The speaker is speaking English (an English talk on a channel that translates Turkish into English).
+ * Stricter than looksTurkish: a wrong "English" here would silence the English channel during a Ders.
+ */
+export function looksEnglish(text: string): boolean {
+  return englishShare(text) >= 0.2 && turkishShare(text) < 0.5;
 }
 
 /**
@@ -612,6 +622,8 @@ export class SentencePipeline {
     // Round 5b (Antigravity R5-5): input and output apart, because they are priced differently
     // (speech-to-text: audio in, text out; text model: text both ways; voice: text in, audio out).
     sttIn: 0, sttOut: 0, textIn: 0, textOut: 0, voiceIn: 0, voiceOut: 0,
+    // Round 5c: transcribe-live reports 0 tokens (Antigravity's live runs); it is billed per audio minute.
+    sttAudioSeconds: 0,
   };
 
   private addUsage(kind: "stt" | "text" | "voice", u: Usage | undefined): void {
@@ -668,6 +680,7 @@ export class SentencePipeline {
     // During a goAway rotation the old session still takes audio until the new one is up.
     if (this.stopped || this.stt?.readyState !== WebSocket.OPEN) return;
     const pcm16 = downsample48to16(pcm48);
+    this.stats.sttAudioSeconds = Math.round((this.stats.sttAudioSeconds + pcm16.length / 16_000) * 1000) / 1000;
     const data = Buffer.from(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength).toString("base64");
     this.stt.send(JSON.stringify({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data } } }));
   }
@@ -835,6 +848,16 @@ export class SentencePipeline {
         this.stats.sameLanguage++;
         return;
       }
+    } else if (this.source === "tr") {
+      // Round 5c: the same for the English channel during an English talk. Any 3+ word piece that
+      // isn't clearly English brings the translation back, so a Ders is never silenced for long.
+      const words = (job.source.match(/\p{L}{2,}/gu) ?? []).length;
+      if (looksEnglish(job.source)) this.speakerInTarget = true;
+      else if (words >= 3 || looksTurkish(job.source)) this.speakerInTarget = false;
+      if (this.speakerInTarget) {
+        this.stats.sameLanguage++;
+        return;
+      }
     }
     const glossary = this.glossaryOn ? glossaryFor(job.source) : [];
     for (let attempt = 0; ; attempt++) {
@@ -859,7 +882,7 @@ export class SentencePipeline {
           this.stats.skipped++;
           return;
         }
-        if (isEcho(job.source, text)) {
+        if (isEcho(job.source, text) || (this.target === "en" && looksTurkish(text))) {
           this.stats.sameLanguage++;
           return;
         }

@@ -696,7 +696,7 @@ function BroadcastControls({
                   <span className="lang-meta">
                     {t.subscriberCount} listener{t.subscriberCount !== 1 ? "s" : ""}
                   </span>
-                  <span className={`status status--${t.status === "active" ? "active" : "waiting"}`}>
+                  <span className={`status status--${t.status === "active" ? "active" : t.status === "error" ? "error" : "waiting"}`}>
                     <span className="status-dot pulse" />
                     {t.status}
                   </span>

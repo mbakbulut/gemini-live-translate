@@ -169,9 +169,13 @@ export class TranslationBridge {
         `[TranslationBridge:${this.targetLanguage}] Failed to start:`,
         error
       );
+      // Round 5c (Antigravity, verify-round2 R3): stopped from outside while starting (organizer left):
+      // the socket error that follows is not a Gemini problem, so it must not show on the broadcast page.
+      const stoppedOnPurpose = this.stopping || this.status === "closed";
       // Retreat fix: leave no translator bot in the room and no open Gemini socket behind.
       await this.stop().catch(() => {});
       this.status = "error";
+      if (stoppedOnPurpose) throw new Error("Bridge was stopped while starting");
       throw error;
     }
   }
