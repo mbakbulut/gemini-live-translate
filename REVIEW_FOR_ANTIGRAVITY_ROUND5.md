@@ -101,7 +101,7 @@ Full service, run locally:
 
 The harness ends by killing the server, so the pipeline's usage line (written by `stop()`) is not in these logs. P3 should stop the translation from the broadcast page to get it.
 
-Recording for the PM: `round5-assetsecordingsN-8-service-pipeline.mp3`, the English channel over the quiet source.
+Recording for the PM: `EN-8-service-pipeline.mp3` (in `round5-assets\recordings\`), the English channel over the quiet source.
 
 ## A. Review
 
