@@ -2,11 +2,20 @@
 
 **From:** Claude · **Date:** 2026-12-05 · **Branch:** `retreat/round-5` (local, in `Apps\gemini-live-translate - Copy`; not pushed) · **Changes:** `RETREAT.md` §3f · **Plan:** `ROUND5_PLAN.md`
 
-Get the branch without GitHub (both folders are on the same PC):
+## Start here
+
+Round 5 is one commit on top of 339e066 (the round-4 merge). It is not on GitHub. Get it from the folder next to yours (both folders are on the same PC):
 
 ```powershell
 git fetch "../gemini-live-translate - Copy" retreat/round-5:retreat/round-5
 ```
+
+- **Merge with your round 4c.** Your `bc2fa94` (deploy readiness) and `2af6aa9` (the PM's clip for E1/E2) are not in this branch. Merging them conflicts in `RETREAT.md` only, because both rounds added rows to §4 and §5: keep both sides. All code merges cleanly (`translation-session-manager.ts` auto-merges). Then run the checks again (tsc, `npm test`, build).
+- **Test material is not in git** (too large). It is in `..\gemini-live-translate - Copy\round5-assets\`:
+  - `recordings\`: `EN-8-service-pipeline.mp3` (run 1), `EN-9-sample2-cetinkaya-pipeline.mp3` (sample 2), and `EN-0-3.5-live-translate-preview.mp3` (the round-4b default engine, for comparison).
+  - `sources\`: the two 48 kHz mono sources (`source-r4b.wav`, `source-s2.wav`) with reference transcripts.
+  - `runs\`: captions, server logs and `summary.json` for every service run in the table below.
+  - `harness\compare-engines.mjs`, which plays a source through the real service and records both channels: `node compare-engines.mjs <source.wav> <outDir> pipeline`. Its paths point at the Copy folder and at your `livekit-server.exe` under `~/.gemini/antigravity/.../scratch/livekit/`; change `APP_DIR` to run it from your folder. It reads the key from `.env.local` and scrubs it from its output.
 
 Naming (D37): you are **Antigravity**; "Gemini" here means only Google's model / Live API.
 
@@ -92,7 +101,7 @@ Full service, run locally:
 
 The harness ends by killing the server, so the pipeline's usage line (written by `stop()`) is not in these logs. P3 should stop the translation from the broadcast page to get it.
 
-Recording for the PM: `EN-8-service-pipeline.mp3`, the English channel over the quiet source.
+Recording for the PM: `round5-assetsecordingsN-8-service-pipeline.mp3`, the English channel over the quiet source.
 
 ## A. Review
 
